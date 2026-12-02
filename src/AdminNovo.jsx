@@ -252,8 +252,10 @@ export default function Admin() {
     erroLogin,
     setErroLogin,
     fazerLogin,
+    fazerLoginGoogle,
     fazerLogout,
     currentUserId,
+    perfilUsuario,
     modulosOperacionais,
     dataFimTrial,
     mostrarOnboarding,
@@ -535,20 +537,20 @@ export default function Admin() {
   }, [dadosImobiliaria, currentUserId]);
 
   useEffect(() => {
-    if (currentUserId && dadosNegocioGlobal.imobiliariaId !== currentUserId) {
+    if (imobiliariaId && dadosNegocioGlobal.imobiliariaId !== imobiliariaId) {
       try {
-        localStorage.setItem('imobiliariaId', currentUserId);
-        localStorage.setItem('oficinaId', currentUserId);
+        localStorage.setItem('imobiliariaId', imobiliariaId);
+        localStorage.setItem('oficinaId', imobiliariaId);
       } catch (e) {
         console.error(e);
       }
       setDadosNegocioGlobal((prev) => ({
         ...prev,
-        imobiliariaId: currentUserId,
-        oficinaId: currentUserId,
+        imobiliariaId,
+        oficinaId: imobiliariaId,
       }));
     }
-  }, [currentUserId, dadosNegocioGlobal.imobiliariaId]);
+  }, [imobiliariaId, dadosNegocioGlobal.imobiliariaId]);
 
   const isTrial = useMemo(() => {
     if (papelEfetivo === 'master') return false;
@@ -938,6 +940,7 @@ export default function Admin() {
         erroLogin={erroLogin}
         setErroLogin={setErroLogin}
         fazerLogin={fazerLogin}
+        fazerLoginGoogle={fazerLoginGoogle}
         MAIN={IMOBI_PRIMARY}
         fazerLogout={fazerLogout}
       />
@@ -1566,7 +1569,13 @@ export default function Admin() {
               tarefas={listaTarefas}
               oficinaId={imobiliariaId}
               papelLogado={papelEfetivo}
-              usuarioNome={dadosImobiliaria?.nomeCorretor || dadosImobiliaria?.corretorResponsavel || ''}
+              usuarioNome={
+                perfilUsuario?.nome ||
+                auth?.currentUser?.displayName ||
+                dadosImobiliaria?.nomeCorretor ||
+                dadosImobiliaria?.corretorResponsavel ||
+                ''
+              }
               usuarioUid={currentUserId}
               dadosImobiliaria={dadosImobiliaria}
               isEscuro={isEscuro}

@@ -5,6 +5,11 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { OficinaProvider } from './components/OficinaContext';
 import { auth } from './lib/firebase';
 import { ambienteDevLocal } from './lib/acesso-plano';
+import {
+  PAPEIS_OPERACIONAIS,
+  ehPapelAutorizado,
+  rotaPadraoPorPapel,
+} from './lib/authCorretor';
 
 import Layout from './components/Layout';
 import CookieBanner from './components/CookieBanner';
@@ -138,8 +143,9 @@ function TelaCarregamento() {
 }
 
 // ============================================================
-// ROTA PRIVADA
-// Garante que apenas usuários logados acessem o Admin.
+// ROTA PRIVADA / PROTEGIDA POR ROLE (ProtectedRoute / PrivateRoute)
+// Garante que usuários autenticados com papel autorizado (corretor,
+// gerente, admin, dono, master) acessem o painel operacional sem bloqueio.
 // Exceção: máquina de desenvolvimento (`npm run dev` / localhost) abre o
 // painel sem login para testar o modo Admin Total (D-23.19). Em produção o
 // bundle tem `import.meta.env.DEV === false` e o host não é local, então a
@@ -147,8 +153,12 @@ function TelaCarregamento() {
 // ============================================================
 const ACESSO_LOCAL_DEV = ambienteDevLocal();
 
-function PrivateRoute({ children }) {
-  const { logado, carregandoAuth } = useAuth();
+function ProtectedRoute({
+  children,
+  allowedRoles = PAPEIS_OPERACIONAIS,
+  redirectTo = '/login',
+}) {
+  const { logado, carregandoAuth, papelLogado, dadosOficina } = useAuth();
 
   if (carregandoAuth) {
     return <TelaCarregamento />;
@@ -156,12 +166,31 @@ function PrivateRoute({ children }) {
 
   if (ACESSO_LOCAL_DEV) return children;
 
-  return logado ? children : <Navigate to="/login-admin" replace />;
+  if (!logado) {
+    return <Navigate to={redirectTo} replace />;
+  }
+
+  // Aguarda o carregamento do papel/perfil antes de avaliar permissões de rota
+  if (!papelLogado && !dadosOficina) {
+    return <TelaCarregamento />;
+  }
+
+  if (Array.isArray(allowedRoles) && allowedRoles.length > 0 && papelLogado) {
+    if (!ehPapelAutorizado(papelLogado, allowedRoles)) {
+      return <Navigate to={rotaPadraoPorPapel(papelLogado)} replace />;
+    }
+  }
+
+  return children;
+}
+
+function PrivateRoute(props) {
+  return <ProtectedRoute {...props} />;
 }
 
 /**
  * AdminRoute — /brain só abre para a conta administradora da plataforma
- * (papel 'master' ou custom claim admin=true). Cliente logado vai para /admin.
+ * (papel 'master' ou custom claim admin=true). Corretor/cliente logado vai para /admin.
  */
 function AdminRoute({ children }) {
   const { logado, carregandoAuth, papelLogado } = useAuth();
@@ -169,6 +198,11 @@ function AdminRoute({ children }) {
 
   React.useEffect(() => {
     let vivo = true;
+    if (carregandoAuth) return undefined;
+    if (!logado) {
+      setSouAdmin(false);
+      return undefined;
+    }
     const conta = auth?.currentUser;
     if (!conta?.getIdTokenResult) {
       setSouAdmin(papelLogado === 'master');
@@ -179,11 +213,11 @@ function AdminRoute({ children }) {
       .then((r) => { if (vivo) setSouAdmin(r?.claims?.admin === true || papelLogado === 'master'); })
       .catch(() => { if (vivo) setSouAdmin(papelLogado === 'master'); });
     return () => { vivo = false; };
-  }, [papelLogado, logado]);
+  }, [papelLogado, logado, carregandoAuth]);
 
   if (carregandoAuth || souAdmin === null) return <TelaCarregamento />;
   if (!logado) return <Navigate to="/login-admin" replace />;
-  return souAdmin ? children : <Navigate to="/admin" replace />;
+  return souAdmin ? children : <Navigate to={rotaPadraoPorPapel(papelLogado)} replace />;
 }
 
 // ============================================================
@@ -191,12 +225,13 @@ function AdminRoute({ children }) {
 // ============================================================
 function AppRoutes() {
   const location = useLocation();
-  const { logado, carregandoAuth } = useAuth();
+  const { logado, carregandoAuth, papelLogado } = useAuth();
 
   if (carregandoAuth) {
     return <TelaCarregamento />;
   }
 
+  const destinoAutenticado = rotaPadraoPorPapel(papelLogado);
   const rotasSemLayout = ['/', '/login', '/login-admin', '/portal', '/portal2', '/cadastro', '/servicos', '/sobre', '/acompanhar', '/termos', '/privacidade', '/reembolso', '/brain'];
   const mostrarMenuInferior =
     !rotasSemLayout.includes(location.pathname) &&
@@ -207,7 +242,7 @@ function AppRoutes() {
       <Routes>
         <Route
           path="/"
-          element={logado ? <Navigate to="/admin" replace /> : <Home />}
+          element={logado ? <Navigate to={destinoAutenticado} replace /> : <Home />}
         />
 
         <Route
@@ -227,27 +262,45 @@ function AppRoutes() {
 
         <Route
           path="/login"
-          element={logado ? <Navigate to="/admin" replace /> : <Login />}
+          element={logado ? <Navigate to={destinoAutenticado} replace /> : <Login />}
         />
 
         <Route
           path="/login-admin"
-          element={logado ? <Navigate to="/admin" replace /> : <LoginAdmin />}
+          element={logado ? <Navigate to={destinoAutenticado} replace /> : <LoginAdmin />}
         />
 
         <Route
           path="/admin"
           element={(
-            <PrivateRoute>
+            <ProtectedRoute allowedRoles={PAPEIS_OPERACIONAIS} redirectTo="/login-admin">
               <AdminNovo />
-            </PrivateRoute>
+            </ProtectedRoute>
+          )}
+        />
+
+        <Route
+          path="/corretor"
+          element={(
+            <ProtectedRoute allowedRoles={PAPEIS_OPERACIONAIS} redirectTo="/login">
+              <AdminNovo />
+            </ProtectedRoute>
+          )}
+        />
+
+        <Route
+          path="/painel"
+          element={(
+            <ProtectedRoute allowedRoles={PAPEIS_OPERACIONAIS} redirectTo="/login">
+              <AdminNovo />
+            </ProtectedRoute>
           )}
         />
 
         <Route
           path="/historico"
           element={(
-            <PrivateRoute>
+            <PrivateRoute allowedRoles={PAPEIS_OPERACIONAIS} redirectTo="/login">
               <Historico />
             </PrivateRoute>
           )}
@@ -256,7 +309,7 @@ function AppRoutes() {
         <Route
           path="/os"
           element={(
-            <PrivateRoute>
+            <PrivateRoute allowedRoles={PAPEIS_OPERACIONAIS} redirectTo="/login">
               <OSPage />
             </PrivateRoute>
           )}
@@ -267,7 +320,7 @@ function AppRoutes() {
         <Route
           path="/admin/revisao-premium"
           element={(
-            <PrivateRoute>
+            <PrivateRoute allowedRoles={PAPEIS_OPERACIONAIS} redirectTo="/login-admin">
               <RevisaoPremium />
             </PrivateRoute>
           )}
@@ -277,7 +330,7 @@ function AppRoutes() {
         <Route path="/privacidade" element={<Privacidade />} />
         <Route path="/reembolso" element={<Reembolso />} />
 
-        <Route path="*" element={<Navigate to={logado ? '/admin' : '/login-admin'} replace />} />
+        <Route path="*" element={<Navigate to={logado ? destinoAutenticado : '/login'} replace />} />
       </Routes>
 
       {mostrarMenuInferior && <Layout />}

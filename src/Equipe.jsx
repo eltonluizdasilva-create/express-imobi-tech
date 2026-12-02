@@ -1,7 +1,7 @@
 /* eslint-disable react/prop-types */
 import React, { useState, useEffect, useMemo } from 'react';
-import { db } from './lib/firebase';
-import { collection, addDoc, onSnapshot, doc, deleteDoc } from 'firebase/firestore';
+import { auth, db } from './lib/firebase';
+import { collection, addDoc, setDoc, onSnapshot, doc, deleteDoc } from 'firebase/firestore';
 import {
   Trash2,
   CheckCircle,
@@ -177,12 +177,18 @@ export default function Equipe({
     setModalAdicionarAberto(true);
   };
 
-  // PASSO 3: Função simulada do Modal de Adição (Sem criar usuário no Firebase Auth ainda)
+  // PASSO 3: Criação real da conta do corretor (Firebase Auth via REST para não
+  // derrubar a sessão do gestor) + registro determinístico em `oficinas/{oid}/equipe/{uid}`
   const handleSimularAdicaoMembro = async (e) => {
     if (e) e.preventDefault();
 
     if (!nome.trim() || !emailFuncionario.trim() || !senhaProvisoria.trim()) {
       alert('Preencha Nome, E-mail e Senha para convidar o membro.');
+      return;
+    }
+
+    if (senhaProvisoria.trim().length < 6) {
+      alert('A senha provisória precisa ter pelo menos 6 caracteres.');
       return;
     }
 
@@ -194,38 +200,74 @@ export default function Equipe({
 
     setSalvando(true);
     try {
+      const emailTratado = emailFuncionario.toLowerCase().trim();
       const funcaoInfo =
         FUNCOES_EQUIPE.find((f) => f.value === funcaoSelecionada) || FUNCOES_EQUIPE[0];
       const avatarPadrao =
         fotoUrl.trim() ||
         AVATARES_SUGERIDOS[quantidadeAtualCorretores % AVATARES_SUGERIDOS.length];
 
-      const novoMembroSimulado = {
+      let novoUid = null;
+      const apiKey = auth?.app?.options?.apiKey;
+      if (apiKey) {
+        try {
+          const res = await fetch(
+            `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${apiKey}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                email: emailTratado,
+                password: senhaProvisoria.trim(),
+                returnSecureToken: true,
+              }),
+            }
+          );
+          const data = await res.json();
+          if (data?.localId) {
+            novoUid = data.localId;
+          } else if (data?.error?.message && data.error.message !== 'EMAIL_EXISTS') {
+            alert(`Não foi possível criar o acesso do corretor: ${data.error.message}`);
+            return;
+          }
+        } catch (authErr) {
+          console.warn('Aviso ao provisionar login Auth do corretor:', authErr?.message);
+        }
+      }
+
+      const novoMembro = {
+        ...(novoUid ? { uid: novoUid } : {}),
+        ...(targetOficinaId ? { oficinaId: targetOficinaId } : {}),
         nome: nome.trim(),
-        email: emailFuncionario.toLowerCase().trim(),
+        email: emailTratado,
         nivelAcesso: funcaoSelecionada === 'gerente' ? 'gerente' : 'corretor',
         funcao: funcaoInfo.label,
         cargo: funcaoInfo.cargoPadrao,
         foto: avatarPadrao,
         ativo: true,
-        simuladoUI: true,
         dataCadastro: new Date().toISOString(),
       };
 
-      // Registra apenas o documento na subcoleção da equipe (sem Firebase Auth),
-      // permitindo testar o contador de capacidade em tempo real, e fecha o modal.
       if (targetOficinaId) {
         try {
-          await addDoc(collection(db, 'oficinas', targetOficinaId, 'equipe'), novoMembroSimulado);
+          if (novoUid) {
+            await setDoc(
+              doc(db, 'oficinas', targetOficinaId, 'equipe', novoUid),
+              novoMembro,
+              { merge: true }
+            );
+          } else {
+            await addDoc(collection(db, 'oficinas', targetOficinaId, 'equipe'), novoMembro);
+          }
         } catch {
-          const novaLista = [{ id: `local_${Date.now()}`, ...novoMembroSimulado }, ...membros];
+          const novaLista = [{ id: novoUid || `local_${Date.now()}`, ...novoMembro }, ...membros];
           setMembrosLocais(novaLista);
           if (typeof authCtx.setMembrosEquipe === 'function') {
             authCtx.setMembrosEquipe(novaLista);
           }
         }
       } else {
-        const novaLista = [{ id: `local_${Date.now()}`, ...novoMembroSimulado }, ...membros];
+        const novaLista = [{ id: novoUid || `local_${Date.now()}`, ...novoMembro }, ...membros];
         setMembrosLocais(novaLista);
         if (typeof authCtx.setMembrosEquipe === 'function') {
           authCtx.setMembrosEquipe(novaLista);
@@ -241,7 +283,7 @@ export default function Equipe({
       setModalAdicionarAberto(false);
 
       setSucessoCriar(true);
-      setTimeout(() => setSucessoCriar(false), 3500);
+      setTimeout(() => setSucessoCriar(false), 4500);
     } finally {
       setSalvando(false);
     }
@@ -305,7 +347,7 @@ export default function Equipe({
         <div className="fixed inset-x-0 top-12 z-50 flex justify-center animate-bounce">
           <div className="flex items-center gap-3 rounded-full border border-[#10b981]/50 bg-[#020408]/95 px-6 py-3 text-xs font-black uppercase tracking-wider text-[#10b981] shadow-[0_20px_50px_rgba(16,185,129,0.35)] backdrop-blur">
             <CheckCircle className="text-[#10b981]" size={20} />
-            Convite simulado com sucesso! Membro adicionado à equipe.
+            Corretor cadastrado com sucesso! Envie o link de acesso pelo WhatsApp.
           </div>
         </div>
       )}
@@ -554,7 +596,10 @@ export default function Equipe({
                       <button
                         type="button"
                         onClick={() => {
-                          const msg = `*Olá, ${membro.nome}!* 🏢✨\nSeja bem-vindo(a) à equipe no *Express Imobi Tech*!\n\n🔗 *Acesso:* ${window.location.origin}/admin\n📧 *E-mail:* ${membro.email}\n🛡️ *Nível de Acesso:* ${nivel.titulo}`;
+                          const linkCorretor = targetOficinaId
+                            ? `${window.location.origin}/login?imob=${encodeURIComponent(targetOficinaId)}`
+                            : `${window.location.origin}/login`;
+                          const msg = `*Olá, ${membro.nome}!* 🏢✨\nSeja bem-vindo(a) à equipe no *Express Imobi Tech*!\n\n🔗 *Acesso do Corretor:* ${linkCorretor}\n📧 *E-mail:* ${membro.email}\n🛡️ *Nível de Acesso:* ${nivel.titulo}`;
                           const url = `https://wa.me/${membro.whatsapp || ''}?text=${encodeURIComponent(msg)}`;
                           window.open(url, '_blank');
                         }}

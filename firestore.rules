@@ -252,13 +252,31 @@ service cloud.firestore {
     match /usuarios/{uid} {
       allow read: if authed() && (request.auth.uid == uid || isAdminPlataforma());
 
-      // Criação: whitelist positiva dos campos que Cadastro.jsx e
-      // AuthContext.jsx realmente enviam — nada fora desta lista é aceito.
+      // Criação: whitelist positiva dos campos que Cadastro.jsx, Login.jsx,
+      // LoginAdmin.jsx e AuthContext.jsx realmente enviam — nada fora desta lista é aceito.
+      // Aceita:
+      //   1. Conta própria (oficinaId == uid) com papel 'dono' ou 'corretor' (ou 'master' c/ claim)
+      //   2. Corretor convidado cuja entrada `oficinas/{oficinaId}/equipe/{uid}` foi
+      //      criada por um gestor daquele tenant (sempre com papel 'corretor').
       allow create: if authed() && request.auth.uid == uid
         && request.resource.data.keys()
           .hasOnly(['uid', 'oficinaId', 'nome', 'email', 'papel', 'permissoes', 'criadoEm', 'telefone', 'onboardingFeito'])
         && request.resource.data.uid == uid
-        && request.resource.data.oficinaId == uid
+        && (
+          (
+            request.resource.data.oficinaId == uid
+            && (
+              request.resource.data.get('papel', 'dono') in ['dono', 'corretor']
+              || (request.resource.data.get('papel', '') == 'master' && isAdminPlataforma())
+            )
+          )
+          || (
+            request.resource.data.oficinaId is string
+            && request.resource.data.oficinaId.size() > 0
+            && exists(/databases/$(database)/documents/oficinas/$(request.resource.data.oficinaId)/equipe/$(uid))
+            && request.resource.data.get('papel', 'corretor') == 'corretor'
+          )
+        )
         && request.resource.data.email is string
         && request.resource.data.email.size() <= 120
         && (!request.resource.data.keys().hasAny(['nome'])
@@ -267,10 +285,6 @@ service cloud.firestore {
           || (request.resource.data.telefone is string && request.resource.data.telefone.size() <= 20))
         && (!request.resource.data.keys().hasAny(['onboardingFeito'])
           || request.resource.data.onboardingFeito is bool)
-        && (
-          request.resource.data.get('papel', 'dono') == 'dono'
-          || (request.resource.data.get('papel', '') == 'master' && isAdminPlataforma())
-        )
         // permissoes: mapa restrito às 11 chaves do painel, valores booleanos
         && (!request.resource.data.keys().hasAny(['permissoes'])
           || (

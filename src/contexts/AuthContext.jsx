@@ -11,6 +11,11 @@ import {
 import { db } from '../lib/firebase';
 import { collection, doc, getDoc, onSnapshot, setDoc, writeBatch } from 'firebase/firestore';
 import { isPlanoPro, limiteUsuariosDoPlano } from '../lib/planos';
+import {
+  ehEmailMaster,
+  garantirPerfilAcesso,
+  traduzirErroAuth,
+} from '../lib/authCorretor';
 
 const AuthContext = createContext(null);
 
@@ -58,39 +63,70 @@ const normalizarLimite = (valor, plano) =>
 /**
  * Lê o documento raiz da organização (`oficinas/{id}`).
  * - Se existir: apenas LÊ e normaliza (nenhuma escrita de campos de faturamento/IA).
- * - Se não existir: cria o documento mínimo da organização SEM `creditosIA`, `limiteUsuarios` ou `isPro`
- *   (esses campos são provisionados pelo backend).
+ * - Se não existir e `podeCriar === true` (dono do próprio tenant): cria o documento
+ *   mínimo da organização SEM `creditosIA`, `limiteUsuarios` ou `isPro` (plano sempre gratuito).
+ * - Para corretores vinculados a uma imobiliária (`podeCriar === false`), nunca tenta
+ *   criar/sobrescrever o documento da organização e devolve fallback seguro de leitura.
  */
-export async function gerenciarDocumentoImobiliaria(oficinaId, dadosBase = {}) {
+export async function gerenciarDocumentoImobiliaria(
+  oficinaId,
+  dadosBase = {},
+  { podeCriar = true } = {}
+) {
   if (!oficinaId) return null;
   const oficinaRef = doc(db, COLECAO_ORGANIZACAO, oficinaId);
-  const oficinaSnap = await getDoc(oficinaRef);
 
-  if (oficinaSnap.exists()) {
-    const ofiData = oficinaSnap.data() || {};
+  try {
+    const oficinaSnap = await getDoc(oficinaRef);
+
+    if (oficinaSnap.exists()) {
+      const ofiData = oficinaSnap.data() || {};
+      return {
+        ...ofiData,
+        id: oficinaId,
+        nivelInteligencia: normalizarNivel(ofiData.nivelInteligencia),
+        creditosIA: normalizarCreditos(ofiData.creditosIA),
+        limiteUsuarios: normalizarLimite(ofiData.limiteUsuarios, ofiData.plano),
+      };
+    }
+  } catch (e) {
+    console.warn('Aviso ao ler documento raiz da organização:', e?.message);
     return {
-      ...ofiData,
+      uid: oficinaId,
       id: oficinaId,
-      nivelInteligencia: normalizarNivel(ofiData.nivelInteligencia),
-      creditosIA: normalizarCreditos(ofiData.creditosIA),
-      limiteUsuarios: normalizarLimite(ofiData.limiteUsuarios, ofiData.plano),
+      plano: 'gratuito',
+      nome: dadosBase.nome || 'Minha Imobiliária',
+      nomeOficina: dadosBase.nome || 'Minha Imobiliária',
+      ativo: true,
+      nivelInteligencia: DEFAULT_NIVEL_INTELIGENCIA,
+      creditosIA: CREDITOS_IA_FALLBACK,
+      limiteUsuarios: DEFAULT_LIMITE_USUARIOS,
     };
   }
 
   const nomeOrg = dadosBase.nome || 'Minha Imobiliária';
+  // Firestore Rules exige plano gratuito na auto-criação (`planoGratuitoValido()`).
+  const planoCriacao = ['gratuito', 'gratis', 'grátis', 'free'].includes(
+    String(dadosBase.plano || '').toLowerCase()
+  )
+    ? dadosBase.plano
+    : 'gratuito';
+
   const novoDocRaiz = {
     uid: oficinaId,
-    plano: dadosBase.plano || 'grátis',
+    plano: planoCriacao,
     nome: nomeOrg,
     nomeOficina: nomeOrg,
     ativo: true,
     nivelInteligencia: DEFAULT_NIVEL_INTELIGENCIA,
   };
 
-  try {
-    await setDoc(oficinaRef, novoDocRaiz, { merge: true });
-  } catch (e) {
-    console.warn('Aviso ao criar documento raiz da organização:', e?.message);
+  if (podeCriar) {
+    try {
+      await setDoc(oficinaRef, novoDocRaiz, { merge: true });
+    } catch (e) {
+      console.warn('Aviso ao criar documento raiz da organização:', e?.message);
+    }
   }
 
   return {
@@ -106,6 +142,7 @@ export function AuthProvider({ children }) {
   const [carregandoAuth, setCarregandoAuth] = useState(true);
   const [currentUser, setCurrentUser] = useState(null);
   const [currentUserId, setCurrentUserId] = useState(null);
+  const [perfilUsuario, setPerfilUsuario] = useState(null);
   const [isMasterConta, setIsMasterConta] = useState(false);
   const [papelLogado, setPapelLogado] = useState(null);
   const [permissoesLogado, setPermissoesLogado] = useState(null);
@@ -127,6 +164,7 @@ export function AuthProvider({ children }) {
   const [senhaInput, setSenhaInput] = useState('');
   const [erroLogin, setErroLogin] = useState('');
   const cadastroEmAndamento = useRef(null);
+  const ultimoPerfilResolvidoRef = useRef(null);
 
   const cadastrarConta = useCallback(async ({ email, senha, oficina, usuario }) => {
     let concluirCadastro;
@@ -193,11 +231,14 @@ export function AuthProvider({ children }) {
       }
 
       if (!user) {
+        ultimoPerfilResolvidoRef.current = null;
         setLogado(false);
         setCurrentUser(null);
         setCurrentUserId(null);
+        setPerfilUsuario(null);
         setIsMasterConta(false);
         setPapelLogado(null);
+        setPermissoesLogado(null);
         setDadosOficina(null);
         setNivelInteligencia(DEFAULT_NIVEL_INTELIGENCIA);
         setCreditosIASomenteSnapshot(CREDITOS_IA_FALLBACK);
@@ -209,78 +250,75 @@ export function AuthProvider({ children }) {
         return;
       }
 
-      setCurrentUser(user);
-      setCurrentUserId(user.uid);
-      setLogado(true);
-
       try {
         if (cadastroEmAndamento.current) {
-          // Wait for the signup batch before bootstrapping missing documents.
+          // Aguarda login/cadastro serializado antes de mudar estado ou fazer bootstrap.
           await cadastroEmAndamento.current;
         }
 
-        const isMaster = user.email === import.meta.env.VITE_SU;
-        setIsMasterConta(isMaster);
-
-        // Documento pessoal: usado SOMENTE para identidade/vínculo com a organização
-        const docSnap = await getDoc(doc(db, 'usuarios', user.uid));
-        let targetOficinaId = user.uid;
-        let nomeBase = isMaster ? 'Admin Master' : 'Nova Imobiliária';
-
-        if (docSnap.exists()) {
-          const dados = docSnap.data();
-          targetOficinaId = dados.oficinaId || user.uid;
-          if (dados.nome && !isMaster) nomeBase = dados.nome;
-
-          if (isMaster) {
-            setPapelLogado('master');
-            setMostrarOnboarding(false);
-          } else {
-            setPapelLogado(dados.papel || 'dono');
-            setMostrarOnboarding(dados.onboardingFeito === false);
-            setPermissoesLogado(dados.permissoes || {});
-          }
-
-          if (Array.isArray(dados.modulosOperacionais)) {
-            setModulosOperacionais(dados.modulosOperacionais);
-          }
-        } else {
-          // 🚀 BLINDAGEM 3: usuário sem documento pessoal.
-          // Grava o vínculo usuarios/{uid}.oficinaId — nunca depender de localStorage.
-          setPapelLogado(isMaster ? 'master' : 'dono');
-          setMostrarOnboarding(!isMaster);
-          try {
-            await setDoc(doc(db, 'usuarios', user.uid), {
-              uid: user.uid,
-              oficinaId: user.uid,
-              email: user.email || '',
-              papel: isMaster ? 'master' : 'dono',
-              criadoEm: new Date(),
-            }, { merge: true });
-          } catch (e) {
-            console.warn('Não foi possível gravar usuarios/{uid}.oficinaId:', e?.message);
-          }
+        // Se o fluxo de login recusou acesso e executou signOut(), aborta sem piscar a rota.
+        if (!auth.currentUser || auth.currentUser.uid !== user.uid) {
+          setCarregandoAuth(false);
+          return;
         }
 
-        // Repara vínculo ausente em documento que já existia
-        if (docSnap.exists() && !docSnap.data()?.oficinaId) {
-          try {
-            await setDoc(doc(db, 'usuarios', user.uid), { oficinaId: user.uid }, { merge: true });
-            targetOficinaId = user.uid;
-          } catch (e) {
-            console.warn('Não foi possível reparar usuarios/{uid}.oficinaId:', e?.message);
-          }
+        setCarregandoAuth(true);
+        setCurrentUser(user);
+        setCurrentUserId(user.uid);
+
+        const isMaster = ehEmailMaster(user.email);
+        setIsMasterConta(isMaster);
+
+        let resolvido =
+          ultimoPerfilResolvidoRef.current?.uid === user.uid
+            ? ultimoPerfilResolvidoRef.current
+            : null;
+        ultimoPerfilResolvidoRef.current = null;
+
+        if (!resolvido) {
+          resolvido = await garantirPerfilAcesso(db, user, {
+            papelPreferido: 'dono',
+          });
+        }
+
+        if (!resolvido?.autorizado) {
+          await signOut(auth);
+          setErroLogin(resolvido?.motivo || 'Acesso não autorizado para esta conta.');
+          setLogado(false);
+          return;
+        }
+
+        const dados = resolvido.perfil || {};
+        const targetOficinaId = resolvido.oficinaId || dados.oficinaId || user.uid;
+        const papelFinal = isMaster ? 'master' : (resolvido.papel || dados.papel || 'dono');
+        const nomeBase = isMaster
+          ? 'Admin Master'
+          : (dados.nome || user.displayName || 'Nova Imobiliária');
+
+        setPerfilUsuario({ uid: user.uid, ...dados, oficinaId: targetOficinaId, papel: papelFinal });
+        setPapelLogado(papelFinal);
+        setMostrarOnboarding(!isMaster && dados.onboardingFeito === false);
+        setPermissoesLogado(dados.permissoes || {});
+
+        if (Array.isArray(dados.modulosOperacionais)) {
+          setModulosOperacionais(dados.modulosOperacionais);
         }
 
         // Documento da organização: fonte única de plano, isPro, creditosIA e nivelInteligencia
-        const ofiConsolidada = await gerenciarDocumentoImobiliaria(targetOficinaId, {
-          plano: isMaster ? 'master' : 'grátis',
-          nome: nomeBase,
-        });
+        const ofiConsolidada = await gerenciarDocumentoImobiliaria(
+          targetOficinaId,
+          {
+            plano: 'gratuito',
+            nome: nomeBase,
+          },
+          { podeCriar: targetOficinaId === user.uid }
+        );
 
         if (ofiConsolidada) {
           aplicarDadosOrganizacao(targetOficinaId, ofiConsolidada);
         }
+
+        setLogado(true);
 
         // Listener em tempo real (somente leitura) do documento da organização
         unsubOficina = onSnapshot(
@@ -306,6 +344,7 @@ export function AuthProvider({ children }) {
         );
       } catch (err) {
         console.error('Erro Auth:', err);
+        setErroLogin(traduzirErroAuth(err));
       } finally {
         // 🚀 A GARANTIA FINAL: Independente do que aconteça, tira a tela de "Identificando"
         setCarregandoAuth(false);
@@ -366,31 +405,111 @@ export function AuthProvider({ children }) {
     [dadosOficina?.id, isPro, nivelInteligencia]
   );
 
-  const fazerLogin = useCallback(async (email, senha) => {
-    setErroLogin('');
-    try {
-      await signInWithEmailAndPassword(getAuth(), email, senha);
-      return true;
-    } catch (error) {
-      console.error('Erro no login por email:', error);
-      setErroLogin('Nao foi possivel entrar com email e senha. Verifique os dados e tente novamente.');
-      return false;
-    }
-  }, []);
+  const autenticarComEmail = useCallback(
+    async ({ email, senha, papelPreferido = 'dono', imobiliariaConviteId = null }) => {
+      setErroLogin('');
+      let concluirFluxo;
+      const fluxoEmAndamento = new Promise((resolve) => {
+        concluirFluxo = resolve;
+      });
+      cadastroEmAndamento.current = fluxoEmAndamento;
 
-  const fazerLoginGoogle = useCallback(async () => {
-    setErroLogin('');
-    try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      await signInWithPopup(getAuth(), provider);
-      return true;
-    } catch (error) {
-      console.error('Erro no login com Google:', error);
-      setErroLogin('Nao foi possivel entrar com Google. Tente novamente em alguns instantes.');
-      return false;
-    }
-  }, []);
+      try {
+        const auth = getAuth();
+        const cred = await signInWithEmailAndPassword(auth, String(email || '').trim(), senha);
+        const resultado = await garantirPerfilAcesso(db, cred.user, {
+          papelPreferido,
+          imobiliariaConviteId,
+        });
+
+        if (!resultado?.autorizado) {
+          await signOut(auth);
+          const msg = resultado?.motivo || 'Este e-mail não está autorizado no sistema.';
+          setErroLogin(msg);
+          return { ok: false, erro: msg };
+        }
+
+        ultimoPerfilResolvidoRef.current = { uid: cred.user.uid, ...resultado };
+        return { ok: true, ...resultado };
+      } catch (error) {
+        console.error('Erro no login por email:', error);
+        if (getAuth().currentUser && error?.code === 'permission-denied') {
+          await signOut(getAuth()).catch(() => {});
+        }
+        const msg = traduzirErroAuth(error, 'email');
+        setErroLogin(msg);
+        return { ok: false, erro: msg };
+      } finally {
+        concluirFluxo();
+        if (cadastroEmAndamento.current === fluxoEmAndamento) {
+          cadastroEmAndamento.current = null;
+        }
+      }
+    },
+    []
+  );
+
+  const autenticarComGoogle = useCallback(
+    async ({ papelPreferido = 'dono', imobiliariaConviteId = null } = {}) => {
+      setErroLogin('');
+      let concluirFluxo;
+      const fluxoEmAndamento = new Promise((resolve) => {
+        concluirFluxo = resolve;
+      });
+      cadastroEmAndamento.current = fluxoEmAndamento;
+
+      try {
+        const auth = getAuth();
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        const result = await signInWithPopup(auth, provider);
+        const resultado = await garantirPerfilAcesso(db, result.user, {
+          papelPreferido,
+          imobiliariaConviteId,
+        });
+
+        if (!resultado?.autorizado) {
+          await signOut(auth);
+          const msg = resultado?.motivo || 'Este e-mail Google não está autorizado no sistema.';
+          setErroLogin(msg);
+          return { ok: false, erro: msg };
+        }
+
+        ultimoPerfilResolvidoRef.current = { uid: result.user.uid, ...resultado };
+        return { ok: true, ...resultado };
+      } catch (error) {
+        console.error('Erro no login com Google:', error);
+        if (getAuth().currentUser && error?.code === 'permission-denied') {
+          await signOut(getAuth()).catch(() => {});
+        }
+        const msg = traduzirErroAuth(error, 'google');
+        setErroLogin(msg);
+        return { ok: false, erro: msg };
+      } finally {
+        concluirFluxo();
+        if (cadastroEmAndamento.current === fluxoEmAndamento) {
+          cadastroEmAndamento.current = null;
+        }
+      }
+    },
+    []
+  );
+
+  const fazerLogin = useCallback(
+    async (email, senha) => {
+      const res = await autenticarComEmail({ email, senha, papelPreferido: 'dono' });
+      return Boolean(res?.ok);
+    },
+    [autenticarComEmail]
+  );
+
+  const fazerLoginGoogle = useCallback(
+    async (opcoes = {}) => {
+      const res = await autenticarComGoogle(opcoes);
+      return Boolean(res?.ok);
+    },
+    [autenticarComGoogle]
+  );
 
   const fazerLogout = useCallback(() => {
     signOut(getAuth()).then(() => { window.location.href = '/'; });
@@ -402,6 +521,7 @@ export function AuthProvider({ children }) {
     loading: carregandoAuth,
     currentUser,
     currentUserId,
+    perfilUsuario,
     papelLogado,
     permissoesLogado,
     dadosOficina,
@@ -435,6 +555,8 @@ export function AuthProvider({ children }) {
     setMostrarOnboarding,
     fazerLogin,
     fazerLoginGoogle,
+    autenticarComEmail,
+    autenticarComGoogle,
     fazerLogout,
     cadastrarConta,
   }), [
@@ -442,6 +564,7 @@ export function AuthProvider({ children }) {
     carregandoAuth,
     currentUser,
     currentUserId,
+    perfilUsuario,
     papelLogado,
     permissoesLogado,
     dadosOficina,
@@ -463,6 +586,8 @@ export function AuthProvider({ children }) {
     erroLogin,
     fazerLogin,
     fazerLoginGoogle,
+    autenticarComEmail,
+    autenticarComGoogle,
     fazerLogout,
     cadastrarConta,
   ]);

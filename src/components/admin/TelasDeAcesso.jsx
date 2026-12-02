@@ -69,34 +69,64 @@ export function TelaBloqueado({ bloqueado, MAIN = '#10b981', planosSistema, faze
   );
 }
 
-export function TelaLogin({ emailInput, setEmailInput, senhaInput, setSenhaInput, erroLogin, setErroLogin, verificarSenha, MAIN = '#10b981', fazerLogout }) {
+export function TelaLogin({
+  emailInput,
+  setEmailInput,
+  senhaInput,
+  setSenhaInput,
+  erroLogin,
+  setErroLogin,
+  verificarSenha,
+  fazerLogin,
+  fazerLoginGoogle,
+  MAIN = '#10b981',
+}) {
+  const handleEntrar = async () => {
+    if (typeof verificarSenha === 'function') {
+      await verificarSenha();
+      return;
+    }
+    if (typeof fazerLogin === 'function') {
+      await fazerLogin(emailInput, senhaInput);
+    }
+  };
+
   return (
     <div style={{ minHeight: '100vh', background: '#020408', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}>
-      <div style={{ width: '100%', maxWidth: '400px', background: '#0f172a', padding: '40px', borderRadius: '10px', border: `1px solid ${MAIN}`, boxShadow: '0px 10px 30px rgba(0,0,0,0.5)' }}>
-        <h2 style={{ color: 'white', textAlign: 'center', marginBottom: '30px' }}>PAINEL EXECUTIVO <span style={{ color: MAIN }}>IA</span></h2>
+      <div style={{ width: '100%', maxWidth: '400px', background: '#020408', padding: '40px', borderRadius: '16px', border: `1px solid ${MAIN}`, boxShadow: '0px 10px 30px rgba(0,0,0,0.5)' }}>
+        <h2 style={{ color: 'white', textAlign: 'center', marginBottom: '30px', fontWeight: 'bold' }}>PAINEL EXECUTIVO <span style={{ color: MAIN }}>IA</span></h2>
         <input
           type="email"
           placeholder="E-MAIL"
           value={emailInput}
           onChange={(e) => { setEmailInput(e.target.value); setErroLogin(''); }}
-          style={{ width: '100%', padding: '15px', background: '#020408', border: '1px solid #333', color: 'white', marginBottom: '10px', textAlign: 'center' }}
+          style={{ width: '100%', padding: '15px', background: '#0a0f18', border: '1px solid #1e293b', borderRadius: '10px', color: 'white', marginBottom: '10px', textAlign: 'center' }}
         />
         <input
           type="password"
           placeholder="SENHA"
           value={senhaInput}
           onChange={(e) => { setSenhaInput(e.target.value); setErroLogin(''); }}
-          onKeyDown={(e) => e.key === 'Enter' && verificarSenha()}
-          style={{ width: '100%', padding: '15px', background: '#020408', border: '1px solid #333', color: 'white', marginBottom: '20px', textAlign: 'center' }}
+          onKeyDown={(e) => e.key === 'Enter' && handleEntrar()}
+          style={{ width: '100%', padding: '15px', background: '#0a0f18', border: '1px solid #1e293b', borderRadius: '10px', color: 'white', marginBottom: '20px', textAlign: 'center' }}
         />
         {erroLogin && (
           <div style={{ color: '#10b981', fontSize: '13px', marginBottom: '15px', textAlign: 'center', background: '#10b98111', padding: '10px', borderRadius: '8px', border: '1px solid #10b98133' }}>
             ⚠️ {erroLogin}
           </div>
         )}
-        <button onClick={verificarSenha} style={{ width: '100%', padding: '15px', background: MAIN, color: 'white', border: 'none', fontWeight: 'bold', cursor: 'pointer' }}>ENTRAR</button>
-        <p style={{ textAlign: 'center', marginTop: '20px', color: '#555', fontSize: '13px' }}>
-          Não tem conta? <a href="/cadastro" style={{ color: MAIN, textDecoration: 'none', fontWeight: 'bold' }}>Cadastre sua imobiliária grátis</a>
+        <button type="button" onClick={handleEntrar} style={{ width: '100%', padding: '15px', background: MAIN, color: '#020408', border: 'none', borderRadius: '10px', fontWeight: '900', cursor: 'pointer' }}>ENTRAR</button>
+        {typeof fazerLoginGoogle === 'function' && (
+          <button
+            type="button"
+            onClick={() => fazerLoginGoogle()}
+            style={{ width: '100%', padding: '13px', background: '#ffffff', color: '#020408', border: 'none', borderRadius: '10px', fontWeight: 'bold', cursor: 'pointer', marginTop: '12px' }}
+          >
+            ENTRAR COM O GOOGLE
+          </button>
+        )}
+        <p style={{ textAlign: 'center', marginTop: '20px', color: '#64748b', fontSize: '13px' }}>
+          Não tem conta? <a href="/cadastro" style={{ color: MAIN, textDecoration: 'none', fontWeight: 'bold' }}>Cadastre sua imobiliária ou corretor grátis</a>
         </p>
       </div>
     </div>

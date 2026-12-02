@@ -8,6 +8,7 @@ import {
   CREDITOS_IA_FALLBACK,
 } from '../contexts/AuthContext';
 import { limiteUsuariosDoPlano } from '../lib/planos';
+import { ehEmailMaster } from '../lib/authCorretor';
 
 const OficinaContext = createContext();
 
@@ -31,13 +32,13 @@ export function OficinaProvider({ children }) {
             setUsuario({ uid: user.uid, ...userData });
             setOficinaId(userData.oficinaId || user.uid);
           } else {
-            // 🛠️ CORREÇÃO: Se a conta for o seu Master, ele usa o seu próprio UID como "Oficina Base"
-            setUsuario({ uid: user.uid, papel: 'master' });
+            const papelFallback = ehEmailMaster(user.email) ? 'master' : 'dono';
+            setUsuario({ uid: user.uid, email: user.email || '', papel: papelFallback });
             setOficinaId(user.uid);
           }
         } catch (error) {
           console.error('Erro no Contexto:', error);
-          setOficinaId(user.uid); // Salva-vidas
+          setOficinaId(user.uid);
         }
       } else {
         setUsuario(null);
@@ -53,11 +54,17 @@ export function OficinaProvider({ children }) {
     return <div style={{ background: '#020408', height: '100vh', width: '100vw' }}></div>;
   }
 
+  const usuarioConsolidado = authCtx?.perfilUsuario || usuario;
+  const oficinaConsolidada =
+    authCtx?.dadosOficina?.id ||
+    authCtx?.perfilUsuario?.oficinaId ||
+    oficinaId;
+
   return (
     <OficinaContext.Provider
       value={{
-        usuario,
-        oficinaId: authCtx?.dadosOficina?.id || oficinaId,
+        usuario: usuarioConsolidado,
+        oficinaId: oficinaConsolidada,
         dadosOficina: authCtx?.dadosOficina || null,
         dadosImobiliaria: authCtx?.dadosImobiliaria || authCtx?.dadosOficina || null,
         nivelInteligencia: authCtx?.nivelInteligencia || DEFAULT_NIVEL_INTELIGENCIA,

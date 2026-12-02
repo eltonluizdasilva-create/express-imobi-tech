@@ -8,22 +8,35 @@ export default function useCarregamentoInicial(oficinaId, setters) {
 
   const carregarOS = useCallback(async () => {
     if (!oficinaId || !logado) return;
-    const q = query(collection(db, 'oficinas', oficinaId, 'os'), orderBy('data_registro', 'desc'));
-    const s = await getDocs(q);
-    setListaCarros(s.docs.map(d => ({ id: d.id, ...d.data() })));
+    try {
+      const q = query(collection(db, 'oficinas', oficinaId, 'os'), orderBy('data_registro', 'desc'));
+      const s = await getDocs(q);
+      setListaCarros(s.docs.map(d => ({ id: d.id, ...d.data() })));
+    } catch (e) {
+      console.warn('Aviso carregarOS:', e?.message);
+    }
   }, [oficinaId, logado, setListaCarros]);
 
   const carregarFinanceiro = useCallback(async () => {
     if (!oficinaId || !logado) return;
-    const q = query(collection(db, 'oficinas', oficinaId, 'financeiro'), orderBy('data', 'desc'));
-    const s = await getDocs(q);
-    setListaFinanceiro(s.docs.map(d => ({ id: d.id, ...d.data() })));
+    try {
+      const q = query(collection(db, 'oficinas', oficinaId, 'financeiro'), orderBy('data', 'desc'));
+      const s = await getDocs(q);
+      setListaFinanceiro(s.docs.map(d => ({ id: d.id, ...d.data() })));
+    } catch (e) {
+      // Corretores sem papel de gestão não têm acesso à subcoleção financeiro pelas Firestore Rules
+      console.warn('Aviso carregarFinanceiro:', e?.message);
+    }
   }, [oficinaId, logado, setListaFinanceiro]);
 
   const carregarEstoque = useCallback(async () => {
     if (!oficinaId || !logado) return;
-    const s = await getDocs(collection(db, 'oficinas', oficinaId, 'estoque'));
-    setListaEstoque(s.docs.map(d => ({ id: d.id, ...d.data() })));
+    try {
+      const s = await getDocs(collection(db, 'oficinas', oficinaId, 'estoque'));
+      setListaEstoque(s.docs.map(d => ({ id: d.id, ...d.data() })));
+    } catch (e) {
+      console.warn('Aviso carregarEstoque:', e?.message);
+    }
   }, [oficinaId, logado, setListaEstoque]);
 
   const carregarConfig = useCallback(async () => {
