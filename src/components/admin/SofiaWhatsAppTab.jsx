@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ShieldCheck,
   Camera,
@@ -93,18 +93,27 @@ export default function SofiaWhatsAppTab({
   const [salvandoConfig, setSalvandoConfig] = useState(false);
   const [feedbackConfig, setFeedbackConfig] = useState('');
   const [erroConfig, setErroConfig] = useState('');
+  const ultimoTenantCarregadoRef = useRef('');
+  const edicaoLocalRef = useRef(false);
 
   // Sincroniza `polenConfig` salvo em `oficinas/{id}/config/geral` ou `oficinas/{id}`
+  // sem jamais resetar `visaoAtiva` ou desmontar o simulador quando troca de oficina
   useEffect(() => {
     let ativo = true;
     async function carregarPolenFirestore() {
       if (!oficinaEfetivaId || !db) return;
+      const trocouDeOficina = ultimoTenantCarregadoRef.current !== oficinaEfetivaId;
+      if (!trocouDeOficina && edicaoLocalRef.current) return;
+
       try {
         const [snapConfig, snapOficina] = await Promise.all([
           getDoc(doc(db, 'oficinas', oficinaEfetivaId, 'config', 'geral')).catch(() => null),
           getDoc(doc(db, 'oficinas', oficinaEfetivaId)).catch(() => null),
         ]);
         if (!ativo) return;
+        ultimoTenantCarregadoRef.current = oficinaEfetivaId;
+        edicaoLocalRef.current = false;
+
         const dadosCfg = snapConfig && typeof snapConfig.exists === 'function' && snapConfig.exists()
           ? snapConfig.data()
           : {};
@@ -129,6 +138,7 @@ export default function SofiaWhatsAppTab({
   }, [oficinaEfetivaId]);
 
   const atualizarImobiliaria = (campo, valor) => {
+    edicaoLocalRef.current = true;
     setPolenConfig((prev) => ({
       ...prev,
       imobiliaria: { ...prev.imobiliaria, [campo]: valor },
@@ -136,6 +146,7 @@ export default function SofiaWhatsAppTab({
   };
 
   const atualizarCampanha = (campo, valor) => {
+    edicaoLocalRef.current = true;
     setPolenConfig((prev) => ({
       ...prev,
       campanhaAtiva: { ...prev.campanhaAtiva, [campo]: valor },
@@ -143,6 +154,7 @@ export default function SofiaWhatsAppTab({
   };
 
   const atualizarRecurso = (campo, valor) => {
+    edicaoLocalRef.current = true;
     setPolenConfig((prev) => ({
       ...prev,
       recursos: { ...prev.recursos, [campo]: valor },

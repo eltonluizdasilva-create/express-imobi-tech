@@ -184,6 +184,9 @@ const MODULOS_PRO_PLG = new Set([
   'copiloto',
 ]);
 
+// Rotas da IA Pólen blindadas contra redirecionamentos passivos de efeitos secundários
+const ABAS_IA_POLEN = new Set(['sofia_whatsapp', 'whatsapp_hub', 'secretaria']);
+
 // Simulador de plano do master (topo do /admin): a escolha sobrevive ao reload.
 const CHAVE_SIMULACAO_PLANO = 'simulacaoPlanoAdmin';
 
@@ -267,10 +270,15 @@ export default function Admin() {
 
   // D-23.15 — a aba inicial do painel é a Central de Inteligência
   // (`mapa_inteligencia`) ao iniciar nova sessão; durante a sessão ativa,
-  // preservamos a aba escolhida em sessionStorage para que snapshots ou
-  // refreshes assíncronos nunca resetem o usuário de volta para `mapa_inteligencia`.
+  // preservamos a aba escolhida em query string (`?aba=`) + sessionStorage para
+  // que snapshots, trocas de oficina ou refreshes nunca resetem a navegação.
   const [abaAtiva, setAbaAtiva] = useState(() => {
     try {
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search || '');
+        const daUrl = params.get('aba');
+        if (daUrl && typeof daUrl === 'string') return daUrl;
+      }
       const salva = sessionStorage.getItem('expressimobi:abaAtiva');
       return salva && typeof salva === 'string' ? salva : 'mapa_inteligencia';
     } catch {
@@ -281,9 +289,17 @@ export default function Admin() {
 
   useEffect(() => {
     try {
-      if (abaAtiva) sessionStorage.setItem('expressimobi:abaAtiva', abaAtiva);
+      if (!abaAtiva) return;
+      sessionStorage.setItem('expressimobi:abaAtiva', abaAtiva);
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        const url = new URL(window.location.href);
+        if (url.searchParams.get('aba') !== abaAtiva) {
+          url.searchParams.set('aba', abaAtiva);
+          window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+        }
+      }
     } catch {
-      /* sessionStorage indisponível */
+      /* sessionStorage / history indisponível */
     }
   }, [abaAtiva]);
 
@@ -292,6 +308,7 @@ export default function Admin() {
   // (Declarado antes dos retornos de carregamento para a contagem de hooks não
   // mudar entre o primeiro render e os seguintes.)
   const [claimAdmin, setClaimAdmin] = useState(false);
+  const [claimVerificada, setClaimVerificada] = useState(() => !auth?.currentUser?.getIdTokenResult);
 
   // Degrau simulado pelo master no topo do painel. `master` = Admin Total
   // (padrão e único modo que abre tudo); os outros valores mostram exatamente
@@ -331,10 +348,21 @@ export default function Admin() {
   useEffect(() => {
     let vivo = true;
     const conta = auth?.currentUser;
-    if (!conta?.getIdTokenResult) return undefined;
+    if (!conta?.getIdTokenResult) {
+      setClaimVerificada(true);
+      return undefined;
+    }
+    setClaimVerificada(false);
     conta.getIdTokenResult()
-      .then((r) => { if (vivo) setClaimAdmin(r?.claims?.admin === true); })
-      .catch(() => {});
+      .then((r) => {
+        if (vivo) {
+          setClaimAdmin(r?.claims?.admin === true);
+          setClaimVerificada(true);
+        }
+      })
+      .catch(() => {
+        if (vivo) setClaimVerificada(true);
+      });
     return () => { vivo = false; };
   }, [auth?.currentUser]);
 
@@ -354,8 +382,10 @@ export default function Admin() {
     });
   }, []);
 
-  // Se o Modo Lite for ativado e a aba atual for exclusiva do PLUS ou IA, redireciona para a Visão Geral
+  // Se o Modo Lite for ativado e a aba atual for exclusiva do PLUS, redireciona para a Visão Geral
+  // (nunca sobrescreve passivamente se o usuário já estiver na aba de IA/Pólen).
   useEffect(() => {
+    if (ABAS_IA_POLEN.has(abaAtiva)) return;
     if (modoLite && MODULOS_EXCLUSIVOS_PLUS.includes(abaAtiva)) {
       setAbaAtiva('dashboard_imobi');
     }
@@ -416,8 +446,12 @@ export default function Admin() {
     document.title = 'Express Imobi Tech — Plataforma Imobiliária IA';
   }, []);
 
-  // Guardas de acesso também cobrem links diretos e estado antigo do painel.
+  // Guardas de acesso também cobrem links diretos e estado antigo do painel,
+  // mas nunca expulsam o usuário da aba de IA/Pólen nem atuam enquanto claims/tenant estão resolvendo.
   useEffect(() => {
+    if (ABAS_IA_POLEN.has(abaAtiva)) return;
+    if (carregandoAuth || !claimVerificada || (logado && !dadosImobiliaria)) return;
+
     if (abaAtiva === 'reunioes-atas') {
       if (!acessoPlusLiberado && !brainLiberado && !ehAdminTotal) {
         setAbaAtiva('meuplano');
@@ -432,7 +466,18 @@ export default function Admin() {
       if (abaAtiva === 'captacao_imobi') return; // D-23.25: Captação & Imóveis liberada no Grátis com limite de 5 imóveis
       setAbaAtiva('meuplano');
     }
-  }, [bloqueioPlusAtivo, bloqueioProAtivo, abaAtiva, acessoPlusLiberado, brainLiberado, ehAdminTotal]);
+  }, [
+    bloqueioPlusAtivo,
+    bloqueioProAtivo,
+    abaAtiva,
+    acessoPlusLiberado,
+    brainLiberado,
+    ehAdminTotal,
+    carregandoAuth,
+    claimVerificada,
+    logado,
+    dadosImobiliaria,
+  ]);
 
   // Pedido de "novo processo": incrementa ao clicar no CTA dourado e é consumido
   // pelo módulo Acompanhamento do Cliente, que abre o formulário.
@@ -522,10 +567,13 @@ export default function Admin() {
   const ehGestorUI = ehGestorDoPapel(papelEfetivo);
   const filtrarPorPapel = useCallback((itens) => filtrarModulos(itens, papelEfetivo), [papelEfetivo]);
 
-  // Se o corretor cair numa aba de gestão (estado antigo/atalho), volta ao início.
+  // Se o corretor cair numa aba de gestão (estado antigo/atalho), volta ao início
+  // (aguarda resolução completa de auth/claim e nunca sobrescreve a aba de IA/Pólen).
   useEffect(() => {
+    if (ABAS_IA_POLEN.has(abaAtiva)) return;
+    if (carregandoAuth || !claimVerificada || (logado && !dadosImobiliaria)) return;
     if (!ehGestorUI && MODULOS_SO_GESTAO.has(abaAtiva)) setAbaAtiva('dashboard_imobi');
-  }, [ehGestorUI, abaAtiva]);
+  }, [ehGestorUI, abaAtiva, carregandoAuth, claimVerificada, logado, dadosImobiliaria]);
 
   const toggleTema = useCallback(() => {
     setTema((prev) => {

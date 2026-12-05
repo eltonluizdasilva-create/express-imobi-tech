@@ -23,11 +23,12 @@ registerSW({
 })
 
 // Quando o novo Service Worker assume o controle (clientsClaim + skipWaiting),
-// recarrega a página para sincronizar os assets e evitar chunks antigos
+// sincroniza sem interromper sessões ativas no painel administrativo (/admin, /painel, /corretor)
 let refreshing = false;
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!refreshing) {
+    const rotaPainelAtiva = /^\/(admin|painel|corretor)\b/.test(window.location.pathname || '');
+    if (!refreshing && !rotaPainelAtiva) {
       refreshing = true;
       window.location.reload();
     }

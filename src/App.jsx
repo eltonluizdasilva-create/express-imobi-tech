@@ -159,19 +159,24 @@ function ProtectedRoute({
   redirectTo = '/login',
 }) {
   const { logado, carregandoAuth, papelLogado, dadosOficina } = useAuth();
+  const rotaJaMontadaRef = React.useRef(false);
 
-  if (carregandoAuth) {
+  if (carregandoAuth && !rotaJaMontadaRef.current) {
     return <TelaCarregamento />;
   }
 
-  if (ACESSO_LOCAL_DEV) return children;
+  if (ACESSO_LOCAL_DEV) {
+    rotaJaMontadaRef.current = true;
+    return children;
+  }
 
-  if (!logado) {
+  if (!logado && !carregandoAuth) {
+    rotaJaMontadaRef.current = false;
     return <Navigate to={redirectTo} replace />;
   }
 
-  // Aguarda o carregamento do papel/perfil antes de avaliar permissões de rota
-  if (!papelLogado && !dadosOficina) {
+  // Aguarda o carregamento inicial do papel/perfil sem desmontar uma rota já ativa
+  if (!papelLogado && !dadosOficina && !rotaJaMontadaRef.current) {
     return <TelaCarregamento />;
   }
 
@@ -181,6 +186,7 @@ function ProtectedRoute({
     }
   }
 
+  rotaJaMontadaRef.current = true;
   return children;
 }
 
@@ -226,10 +232,12 @@ function AdminRoute({ children }) {
 function AppRoutes() {
   const location = useLocation();
   const { logado, carregandoAuth, papelLogado } = useAuth();
+  const appJaInicializadoRef = React.useRef(false);
 
-  if (carregandoAuth) {
+  if (carregandoAuth && !appJaInicializadoRef.current) {
     return <TelaCarregamento />;
   }
+  appJaInicializadoRef.current = true;
 
   const destinoAutenticado = rotaPadraoPorPapel(papelLogado);
   const rotasSemLayout = ['/', '/login', '/login-admin', '/portal', '/portal2', '/cadastro', '/servicos', '/sobre', '/acompanhar', '/termos', '/privacidade', '/reembolso', '/brain'];

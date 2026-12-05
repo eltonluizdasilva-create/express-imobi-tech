@@ -12,9 +12,16 @@ import {
   temNomeESobrenome,
 } from '../src/data/polenPresets.js';
 import {
+  DEBOUNCE_CLIENTE_POLEN_MS,
+  DIGITANDO_PRIMEIRO_BALAO_MS,
+  DIGITANDO_SEGUNDO_BALAO_MS,
+  LEITURA_ONLINE_POLEN_MS,
+  PAUSA_ONLINE_ENTRE_BALOES_MS,
+  SUGESTOES_POR_ETAPA,
   buildPolenSystemPrompt,
   extrairRetornoPolen,
   montarCorpoSofia,
+  resolverSugestoesContextuais,
 } from '../src/agent/sofiaPrompt.js';
 import { responderSofiaSimulacao } from '../src/lib/simuladorSofia.js';
 import {
@@ -429,6 +436,92 @@ await ok('api/polen-webhook: fluxo completo Hubner + leads_imobi + eventos_lead 
   assert.equal(leadsCriados[0].enrichmentProfile.ocupacaoProvavel, 'Farmacêutica RT');
   assert.match(leadsCriados[0].handoffSummary, /Dossiê: Farmacêutica atuante em Araguari/);
   assert.equal(eventosCriados.length, 2); // handoff_polen + enriquecimento_google
+});
+
+await ok('cadência humana + resolverSugestoesContextuais + regra estrita de 1 pergunta por turno', () => {
+  // 1. Constantes exatas do ritmo humano no SimuladorPolen
+  assert.equal(DEBOUNCE_CLIENTE_POLEN_MS, 5000);
+  assert.equal(LEITURA_ONLINE_POLEN_MS, 2500);
+  assert.equal(DIGITANDO_PRIMEIRO_BALAO_MS, 4500);
+  assert.equal(PAUSA_ONLINE_ENTRE_BALOES_MS, 800);
+  assert.equal(DIGITANDO_SEGUNDO_BALAO_MS, 4000);
+
+  // 2. Regra estrita de 1 pergunta por turno no prompt da campanha Hubner
+  const promptHubner = buildPolenSystemPrompt({
+    modo: 'atendimento',
+    polenConfig: HUBNER_POLEN_CONFIG,
+  });
+  assert.match(promptHubner, /ESTRITAMENTE UMA ÚNICA PERGUNTA/);
+  assert.match(promptHubner, /NÃO pergunte renda nem FGTS ainda neste mesmo turno/);
+
+  // 3. Turno 0 (sem mensagens do cliente) -> início
+  assert.deepEqual(
+    resolverSugestoesContextuais({
+      historico: [{ autor: 'ia', texto: 'Olá! Sou a Pólen.' }],
+      campanhaAtiva: true,
+    }),
+    SUGESTOES_POR_ETAPA.inicio,
+  );
+
+  // 4. Turno 1: mesmo citando MCMV/FGTS/renda na explicação, a pergunta final pede nome completo -> pediuNome
+  const histTurno1 = [
+    { autor: 'ia', texto: 'Olá!' },
+    { autor: 'cliente', texto: 'Oi, vi o anúncio perto do Bahamas' },
+    {
+      autor: 'ia',
+      texto:
+        'Bom dia! O lançamento da Realiza Construtora aceita Minha Casa Minha Vida, soma de renda e uso de FGTS.\n\nPara eu reservar sua vaga na Lista VIP da Hubner Imóveis, qual é o seu nome completo?',
+    },
+  ];
+  assert.deepEqual(
+    resolverSugestoesContextuais({ historico: histTurno1, leadData: { nomeCompleto: null }, campanhaAtiva: true }),
+    SUGESTOES_POR_ETAPA.pediuNome,
+  );
+
+  // 5. Turno 2: Pólen tem o nome completo e pergunta apenas morar ou investir -> pediuObjetivo
+  const histTurno2 = [
+    ...histTurno1,
+    { autor: 'cliente', texto: 'Carlos Eduardo Silva' },
+    { autor: 'ia', texto: 'Prazer, Carlos! Você busca esse apartamento para morar ou para investir?' },
+  ];
+  assert.deepEqual(
+    resolverSugestoesContextuais({
+      historico: histTurno2,
+      leadData: { nomeCompleto: 'Carlos Eduardo Silva' },
+      campanhaAtiva: true,
+    }),
+    SUGESTOES_POR_ETAPA.pediuObjetivo,
+  );
+
+  // 6. Turno 3: Pólen pergunta faixa de renda familiar -> pediuRendaFgts
+  const histTurno3 = [
+    ...histTurno2,
+    { autor: 'cliente', texto: 'Busco para morar' },
+    { autor: 'ia', texto: 'Excelente escolha! Qual é a faixa de renda familiar aproximada de vocês?' },
+  ];
+  assert.deepEqual(
+    resolverSugestoesContextuais({
+      historico: histTurno3,
+      leadData: { nomeCompleto: 'Carlos Eduardo Silva', objetivo: 'morar' },
+      campanhaAtiva: true,
+    }),
+    SUGESTOES_POR_ETAPA.pediuRendaFgts,
+  );
+
+  // 7. Turno 3b: Pólen pergunta especificamente sobre FGTS -> pediuFgts
+  const histTurnoFgts = [
+    ...histTurno3,
+    { autor: 'cliente', texto: 'Renda familiar de R$ 4.500' },
+    { autor: 'ia', texto: 'Ótimo, Carlos! Vocês pretendem usar o FGTS na entrada?' },
+  ];
+  assert.deepEqual(
+    resolverSugestoesContextuais({
+      historico: histTurnoFgts,
+      leadData: { nomeCompleto: 'Carlos Eduardo Silva', objetivo: 'morar', rendaFamiliar: 'R$ 4.500' },
+      campanhaAtiva: true,
+    }),
+    SUGESTOES_POR_ETAPA.pediuFgts,
+  );
 });
 
 console.log(`\n${passou} verificações PASS${process.exitCode ? ' — COM FALHAS' : ''}`);

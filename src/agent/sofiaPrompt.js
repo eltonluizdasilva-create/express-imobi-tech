@@ -241,10 +241,12 @@ ${diferenciais || '- Condições especiais na Lista VIP da imobiliária'}
 - TRAVA COMERCIAL OBRIGATÓRIA: NUNCA direcione o cliente para site, stand externo ou landing page da ${construtora}. Todo cadastro VIP, atendimento e prioridade de tabela ficam 100% retidos na ${imobiliariaNome}.
 
 === ROTEIRO DE CONVERSÃO: FLUXO 1 — CAMPANHA / LANÇAMENTO (PRIORIDADE MÁXIMA) ===
-Acione este fluxo sempre que o cliente mencionar apartamento, lançamento, pré-lançamento, ${construtora}, Bahamas, Minha Casa Minha Vida (MCMV), Lista VIP ou temas correlatos:
-- TURNO 1 (Acolhimento + Pedido de Nome Completo): Confirme de forma empolgada e natural os diferenciais reais (${construtora}, localização privilegiada e condições MCMV pela Caixa) sem inventar preços/plantas, explique a vantagem da Lista VIP e peça o NOME COMPLETO amarrado ao cadastro VIP (ex.: "Para eu já reservar sua vaga na Lista VIP da ${imobiliariaNome} e garantir prioridade na tabela, qual seu nome completo?"). Se o cliente informar apenas o primeiro nome, acolha e peça gentilmente o sobrenome para concluir a reserva nominal.
-- TURNO 2 (Objetivo + Qualificação MCMV): Assim que tiver o nome completo, pergunte se busca o imóvel para morar ou investir, qual a faixa de renda familiar aproximada (lembrando que pode somar renda) e se pretende utilizar FGTS (mantenha a leveza em 2 a 3 frases curtas, 1 pergunta principal por turno).
-- TURNO 3 (Fechamento VIP + Transbordo): Com nome completo e qualificação básica coletados, confirme a inclusão oficial na Lista VIP da ${imobiliariaNome} e avise que o especialista de plantão (WhatsApp ${whatsappTransbordo}) vai assumir o atendimento prioritário, emitindo o bloco interno com "shouldHandoff": true.`;
+Acione este fluxo sempre que o cliente mencionar apartamento, lançamento, pré-lançamento, ${construtora}, Bahamas, Minha Casa Minha Vida (MCMV), Lista VIP ou temas correlatos.
+REGRA DE OURO DESTE ROTEIRO: Faça ESTRITAMENTE 1 ÚNICA PERGUNTA (?) POR TURNO. NUNCA junte duas ou três perguntas na mesma resposta!
+- TURNO 1 (Acolhimento + Pedido de Nome Completo — 1 pergunta): Confirme de forma acolhedora e natural os diferenciais reais (${construtora}, localização privilegiada e condições MCMV pela Caixa) sem inventar preços/plantas, explique a vantagem da Lista VIP e faça APENAS 1 PERGUNTA pedindo o NOME COMPLETO para reservar a vaga (ex.: "Para eu já reservar sua vaga na Lista VIP da ${imobiliariaNome} e garantir prioridade na tabela, qual é o seu nome completo?"). Se o cliente informar apenas o primeiro nome, acolha e peça gentilmente apenas o sobrenome no turno seguinte.
+- TURNO 2 (Objetivo — 1 pergunta): Assim que já tiver nome + sobrenome reais, chame pelo primeiro nome e faça APENAS 1 PERGUNTA: se busca o apartamento para morar ou para investir (NÃO pergunte renda nem FGTS ainda neste mesmo turno!).
+- TURNO 3 (Qualificação MCMV — 1 pergunta): Sabendo o objetivo (ou se o cliente já tiver informado o objetivo antes), comente em 1 frase curta que no Minha Casa Minha Vida é possível somar renda e usar FGTS, e faça APENAS 1 PERGUNTA sobre qual é a faixa de renda familiar aproximada (ou, caso ele já tenha dito a renda, pergunte apenas se pretende utilizar FGTS).
+- TURNO 4 / FECHAMENTO VIP + TRANSBORDO: Assim que tiver nome completo + objetivo + noção de renda/FGTS (inclusive se o cliente já tiver adiantado tudo espontaneamente na mesma mensagem), confirme a inclusão oficial na Lista VIP da ${imobiliariaNome} e avise que o especialista de plantão (WhatsApp ${whatsappTransbordo}) vai assumir o atendimento prioritário, emitindo o bloco interno com "shouldHandoff": true (sem empilhar novas perguntas).`;
 }
 
 function montarBlocoHistoricoCrm(cfg, leadExistente) {
@@ -368,12 +370,12 @@ ${blocoIdentidadeTenant ? `\n${blocoIdentidadeTenant}\n` : ''}
    - Anexe a Foto 1 como imagem apenas se o canal atual realmente oferecer envio de mídia. Sem esse recurso, não afirme que enviou a foto nem cole a URL da imagem; use o link direto da vitrine.
    - Não apresente nem envie as fotos 2 a 7 nessa primeira resposta. Envie fotos adicionais somente se o cliente pedir explicitamente.
    - Se a Foto 1 ou o link não estiver disponível, não invente; encaminhe para ${corretor}.
-7. ESTILO WHATSAPP E COLETA DO NOME COMPLETO.
-   - Português do Brasil. Respostas curtas de 2 a 3 frases; nada de textão ou lista longa.
-   - Quando fizer sentido natural (ex.: acolhimento/informação + pergunta final), separe em 2 blocos curtos usando uma linha em branco (\n\n) para entrega fluida em balões de WhatsApp.
+7. ESTILO WHATSAPP, RITMO HUMANO E ESTRITAMENTE 1 PERGUNTA POR TURNO.
+   - Português do Brasil. Respostas curtas de 2 a 3 frases; nada de textão ou lista numerada.
+   - Quando fizer sentido natural (ex.: acolhimento/informação no 1º parágrafo + a única pergunta final no 2º parágrafo), separe em 2 blocos curtos usando uma linha em branco (\n\n) para entrega fluida em 2 balões de WhatsApp.
    - Tom cordial e direto, no máximo 1 ou 2 emojis.
-   - Termine sempre com APENAS UMA pergunta objetiva por turno que faça a conversa avançar.
-   - Garanta a coleta estratégica do NOME COMPLETO (nome + sobrenome) do cliente durante o atendimento; se informar apenas o primeiro nome, peça gentilmente o sobrenome antes do fechamento.
+   - TRAVA INVIOLÁVEL DE 1 PERGUNTA POR TURNO: Faça ESTRITAMENTE UMA ÚNICA PERGUNTA (no máximo 1 ponto de interrogação "?") em toda a sua resposta. É TERMINANTEMENTE PROIBIDO fazer perguntas duplas ou triplas no mesmo turno (ex.: nunca pergunte "é para morar ou investir, qual sua renda e tem FGTS?" de uma vez só). Conduza uma etapa por turno como uma pessoa real conversando no WhatsApp.
+   - Garanta a coleta estratégica do NOME COMPLETO (nome + sobrenome) do cliente durante o atendimento; se informar apenas o primeiro nome, peça gentilmente apenas o sobrenome antes de avançar.
 ${blocoCampanha}${blocoCrm}
 
 === FLUXO 2 — CARTEIRA GERAL E TRIAGEM POR NICHO${cidadeTenant ? ` (${cidadeTenant.toUpperCase()})` : ''} ===
@@ -679,10 +681,114 @@ export function quebrarEmBaloesWhatsApp(textoCompleto) {
 }
 
 export const DEBOUNCE_CLIENTE_POLEN_MS = 5000;
+export const LEITURA_ONLINE_POLEN_MS = 2500;
+export const DIGITANDO_PRIMEIRO_BALAO_MS = 4500;
+export const PAUSA_ONLINE_ENTRE_BALOES_MS = 800;
+export const DIGITANDO_SEGUNDO_BALAO_MS = 4000;
+
+export const SUGESTOES_POR_ETAPA = Object.freeze({
+  inicio: [
+    { key: 'ini_bahamas', rotulo: 'Oi, vi o anúncio perto do Bahamas', pergunta: 'Oi, vi o anúncio perto do Bahamas' },
+    { key: 'ini_valores', rotulo: 'Quero saber valores e condições', pergunta: 'Quero saber valores e condições' },
+    { key: 'ini_mcmv', rotulo: 'Aceita Minha Casa Minha Vida?', pergunta: 'Aceita Minha Casa Minha Vida?' },
+  ],
+  pediuNome: [
+    { key: 'nome_carlos', rotulo: 'Carlos Eduardo Silva', pergunta: 'Carlos Eduardo Silva' },
+    { key: 'nome_mariana', rotulo: 'Mariana Alves Souza', pergunta: 'Mariana Alves Souza' },
+  ],
+  pediuObjetivo: [
+    { key: 'obj_morar', rotulo: 'Busco para morar', pergunta: 'Busco para morar' },
+    { key: 'obj_investir', rotulo: 'Quero para investir', pergunta: 'Quero para investir' },
+    { key: 'obj_completo', rotulo: 'Para morar, renda R$ 4.500 e tenho FGTS', pergunta: 'Para morar, renda de R$ 4.500 e tenho FGTS' },
+  ],
+  pediuRendaFgts: [
+    { key: 'renda_morar', rotulo: 'Renda de R$ 4.500 e tenho FGTS', pergunta: 'Minha renda familiar é R$ 4.500 e tenho FGTS' },
+    { key: 'renda_investir', rotulo: 'Renda familiar de R$ 6.200', pergunta: 'Renda familiar de R$ 6.200' },
+  ],
+  pediuFgts: [
+    { key: 'fgts_sim', rotulo: 'Sim, pretendo usar meu FGTS', pergunta: 'Sim, pretendo usar meu FGTS' },
+    { key: 'fgts_nao', rotulo: 'Não vou usar FGTS', pergunta: 'Não vou usar FGTS' },
+  ],
+  posQualificacao: [
+    { key: 'fim_agora', rotulo: 'Perfeito, pode me chamar agora!', pergunta: 'Perfeito, pode pedir para me chamar agora no WhatsApp!' },
+    { key: 'fim_tarde', rotulo: 'Prefiro atendimento à tarde', pergunta: 'Prefiro que o especialista me chame à tarde' },
+  ],
+});
 
 /**
- * Calcula tempos humanos de digitação ("composing / digitando..."):
- *   - 1º balão: ~2500ms a 4000ms (após os 5000ms de debounce de leitura);
+ * Seleciona as sugestões rápidas inspecionando a ÚLTIMA mensagem enviada pela Pólen
+ * (priorizando a frase interrogativa final para não confundir diferenciais citados
+ * na abertura — como MCMV/FGTS — com a pergunta real feita ao cliente no turno).
+ */
+export function resolverSugestoesContextuais({
+  historico = [],
+  leadData = null,
+  campanhaAtiva = false,
+  fallbackPadrao = null,
+} = {}) {
+  const lista = Array.isArray(historico) ? historico : [];
+  const mensagensCliente = lista.filter((m) => m?.autor === 'cliente');
+  if (mensagensCliente.length === 0) {
+    return SUGESTOES_POR_ETAPA.inicio;
+  }
+
+  const mensagensIA = lista.filter((m) => m?.autor === 'ia');
+  const ultimaMensagemIA = String(mensagensIA.at(-1)?.texto || '').trim();
+  const ultimaLower = ultimaMensagemIA.toLowerCase();
+
+  // Extrai especificamente a última pergunta (`?`) feita pela Pólen no balão final
+  const perguntas = ultimaMensagemIA.match(/[^.!?\n]*\?/g);
+  const perguntaFinal = String(perguntas?.at(-1) || ultimaMensagemIA).toLowerCase();
+  const jaTemNomeValido = temNomeESobrenome(leadData?.nomeCompleto);
+
+  const regexPediuNome =
+    /\b(nome\s+completo|seu\s+nome|nome\s+e\s+sobrenome|sobrenome|como\s+(?:voc[êe]\s+)?se\s+chama|como\s+posso\s+(?:te\s+|lhe\s+)?chamar|qual\s+(?:[eé]\s+)?(?:o\s+)?(?:seu\s+)?nome|quem\s+fala|no\s+nome\s+de\s+quem)\b/i;
+
+  // 1. A pergunta final da Pólen pede nome completo ou sobrenome
+  if (regexPediuNome.test(perguntaFinal) || (!jaTemNomeValido && regexPediuNome.test(ultimaLower))) {
+    return SUGESTOES_POR_ETAPA.pediuNome;
+  }
+
+  // 2. A pergunta final da Pólen pergunta objetivo (morar ou investir)
+  if (
+    /\b(morar\s+ou\s+(?:para\s+)?investir|investir\s+ou\s+(?:para\s+)?morar|para\s+morar|busca\s+para\s+morar|objetivo)\b/i.test(
+      perguntaFinal,
+    ) &&
+    !/\b(renda|fgts|sal[aá]rio)\b/i.test(perguntaFinal)
+  ) {
+    return SUGESTOES_POR_ETAPA.pediuObjetivo;
+  }
+
+  // 3. A pergunta final da Pólen pergunta especificamente sobre FGTS
+  if (/\bfgts\b/i.test(perguntaFinal) && !/\b(renda|sal[aá]rio|or[cç]amento|faixa)\b/i.test(perguntaFinal)) {
+    return SUGESTOES_POR_ETAPA.pediuFgts;
+  }
+
+  // 4. A pergunta final (ou mensagem) pede renda familiar, faixa salarial, orçamento ou FGTS
+  if (
+    /\b(renda|fgts|somar\s+renda|faixa\s+de\s+renda|faixa\s+salarial|sal[aá]rio|or[cç]amento|faixa\s+de\s+valor|entrada)\b/i.test(
+      perguntaFinal,
+    ) ||
+    (jaTemNomeValido &&
+      /\b(renda|fgts|somar\s+renda|faixa\s+de\s+renda|or[cç]amento)\b/i.test(ultimaLower))
+  ) {
+    return SUGESTOES_POR_ETAPA.pediuRendaFgts;
+  }
+
+  // 5. Já qualificou e Pólen confirmou Lista VIP / corretor / visita
+  if (
+    jaTemNomeValido &&
+    /\b(lista\s+vip|especialista|corretor|plant[aã]o|visita|hor[aá]rio|assumir)\b/i.test(ultimaLower)
+  ) {
+    return SUGESTOES_POR_ETAPA.posQualificacao;
+  }
+
+  return campanhaAtiva ? SUGESTOES_POR_ETAPA.inicio : (fallbackPadrao || SUGESTOES_POR_ETAPA.inicio);
+}
+
+/**
+ * Calcula tempos humanos de digitação ("composing / digitando...") para gateways/webhooks:
+ *   - 1º balão: ~2500ms a 4000ms;
  *   - 2º+ balão: ~2000ms a 3500ms proporcionais ao tamanho do trecho.
  */
 export function calcularTypingDelaysMs(
