@@ -205,3 +205,25 @@ export async function definirDocumento(caminho, dados) {
   if (!ok) throw new Error(`gravar documento: ${json?.error?.message || 'falha'}`);
   return { id: String(json.name || '').split('/').pop(), ...deCampos(json.fields || {}) };
 }
+
+/**
+ * Atualiza (merge parcial via `updateMask.fieldPaths`) apenas os campos
+ * presentes em `dados`, preservando todos os demais campos do documento.
+ */
+export async function atualizarDocumento(caminho, dados = {}) {
+  const projeto = projetoAtual();
+  const chaves = Object.keys(dados).filter((k) => dados[k] !== undefined);
+  if (!chaves.length) return obterDocumento(caminho);
+
+  const url = new URL(`${V1}/projects/${projeto}/databases/(default)/documents/${caminho}`);
+  for (const chave of chaves) {
+    url.searchParams.append('updateMask.fieldPaths', chave);
+  }
+
+  const { ok, json } = await req(url.toString(), {
+    method: 'PATCH',
+    body: JSON.stringify({ fields: paraCampos(dados) }),
+  });
+  if (!ok) throw new Error(`atualizar documento: ${json?.error?.message || 'falha'}`);
+  return { id: String(json.name || '').split('/').pop(), ...deCampos(json.fields || {}) };
+}

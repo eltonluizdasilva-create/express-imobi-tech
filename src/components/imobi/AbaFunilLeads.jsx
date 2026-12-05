@@ -1,5 +1,5 @@
 import React from 'react';
-import { Shuffle, Plus, Trash2 } from 'lucide-react';
+import { Shuffle, Plus, Trash2, Search, ExternalLink, Sparkles } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { registrarEventoLead, TIPOS_EVENTO } from '../../services/girardEngine';
@@ -10,6 +10,12 @@ const COLUNAS_FUNIL = [
   { titulo: 'Visita Agendada', equivalentes: ['Visita Agendada'] },
   { titulo: 'Fechado', equivalentes: ['Fechado', 'Proposta / Fechamento'] },
 ];
+
+const ESTILO_CONFIANCA = {
+  alto: 'bg-emerald-500/20 border-emerald-500/50 text-[#10b981]',
+  medio: 'bg-amber-500/15 border-amber-500/40 text-amber-300',
+  baixo: 'bg-slate-800 border-slate-700 text-slate-300',
+};
 
 export default function AbaFunilLeads({
   listaLeads = [],
@@ -118,7 +124,7 @@ export default function AbaFunilLeads({
         {COLUNAS_FUNIL.map((colInfo) => {
           const coluna = colInfo.titulo;
           const leadsColuna = leadsArray.filter((l) =>
-            colInfo.equivalentes.includes(l?.estagio || 'Novo Lead')
+            colInfo.equivalentes.includes(l?.estagio || 'Novo Lead'),
           );
           return (
             <div key={coluna} className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 min-h-[360px]">
@@ -130,77 +136,159 @@ export default function AbaFunilLeads({
               </div>
 
               <div className="space-y-3">
-                {leadsColuna.map((lead) => (
-                  <div key={lead.id} className="bg-[#020408] border border-slate-800 rounded-xl p-3.5 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-sm text-white">{lead.nome}</span>
-                      <button
-                        onClick={() => onExcluirLead?.('leads_imobi', lead.id)}
-                        className="text-slate-500 hover:text-emerald-400 cursor-pointer"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                    <p className="text-xs text-slate-400">
-                      🎯 {lead.interesse} • 📍 {lead.bairro || 'A definir'}
-                    </p>
-                    <p style={{ color: '#10b981' }} className="text-xs font-bold text-[#10b981]">
-                      💰 Orçamento: {formatarMoeda(lead.orcamento)} • 6%: {formatarMoeda((Number(lead.orcamento) || 0) * 0.06)}
-                    </p>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-[11px] text-slate-300 truncate">👔 {lead.corretorResponsavel || 'Plantão'}</p>
-                      {onSimularCredito && (
-                        <button
-                          onClick={() => onSimularCredito(lead)}
-                          title="Abrir o correspondente com este lead pré-carregado"
-                          className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-[#10b981] text-[10px] font-bold text-[#10b981] cursor-pointer transition"
-                        >
-                          🏦 Simular
-                        </button>
-                      )}
-                      {onRepassarLead && (
-                        <button
-                          onClick={() => onRepassarLead(lead)}
-                          title="Repassar para o próximo corretor ativo na roleta"
-                          className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-[#10b981] text-[10px] font-bold text-[#10b981] cursor-pointer transition"
-                        >
-                          🔀 Repassar
-                        </button>
-                      )}
-                    </div>
+                {leadsColuna.map((lead) => {
+                  const dossie = lead?.enrichmentProfile && typeof lead.enrichmentProfile === 'object'
+                    ? lead.enrichmentProfile
+                    : null;
+                  const ld = lead?.leadData && typeof lead.leadData === 'object' ? lead.leadData : null;
+                  const nivelConfianca = String(dossie?.nivelConfianca || 'baixo').toLowerCase();
+                  const classeBadgeConfianca = ESTILO_CONFIANCA[nivelConfianca] || ESTILO_CONFIANCA.baixo;
 
-                    <div className="pt-2 flex flex-wrap gap-1.5">
-                      <button
-                        onClick={() =>
-                          onAbrirWhatsApp?.(
-                            lead.telefone,
-                            `Olá ${lead.nome}! Aqui é da imobiliária. Separei excelentes opções de ${lead.interesse} em ${lead.bairro || 'sua região'}!`
-                          )
-                        }
-                        style={{ backgroundColor: '#10b981' }}
-                        className="flex-1 py-1.5 px-2 rounded-lg text-white hover:opacity-90 text-[11px] font-bold cursor-pointer"
-                      >
-                        💬 Chamar Zap
-                      </button>
-                      <select
-                        value={
-                          lead.estagio === 'Qualificado IA'
-                            ? 'Em Atendimento'
-                            : lead.estagio === 'Proposta / Fechamento'
-                            ? 'Fechado'
-                            : lead.estagio || 'Novo Lead'
-                        }
-                        onChange={(e) => handleAtualizarEstagio(lead.id, e.target.value)}
-                        className="bg-slate-900 border border-slate-700 rounded-lg text-[11px] text-slate-200 px-2 py-1"
-                      >
-                        <option value="Novo Lead">Novo Lead</option>
-                        <option value="Em Atendimento">Em Atendimento</option>
-                        <option value="Visita Agendada">Visita Agendada</option>
-                        <option value="Fechado">Fechado</option>
-                      </select>
+                  return (
+                    <div key={lead.id} className="bg-[#020408] border border-slate-800 rounded-xl p-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-sm text-white truncate">{lead.nomeCompleto || lead.nome}</span>
+                        <button
+                          onClick={() => onExcluirLead?.('leads_imobi', lead.id)}
+                          className="text-slate-500 hover:text-emerald-400 cursor-pointer shrink-0"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                      <p className="text-xs text-slate-400">
+                        🎯 {lead.interesse} • 📍 {lead.bairro || 'A definir'}
+                      </p>
+                      <p style={{ color: '#10b981' }} className="text-xs font-bold text-[#10b981]">
+                        💰 Orçamento: {formatarMoeda(lead.orcamento)} • 6%: {formatarMoeda((Number(lead.orcamento) || 0) * 0.06)}
+                      </p>
+
+                      {/* Pílulas de qualificação capturadas pela Pólen */}
+                      {ld && (ld.objetivo || ld.rendaFamiliar || typeof ld.possuiFgts === 'boolean') && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {ld.objetivo && (
+                            <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-[#10b981]">
+                              <Sparkles size={9} className="inline mr-0.5" />
+                              {ld.objetivo}
+                            </span>
+                          )}
+                          {ld.rendaFamiliar && (
+                            <span className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                              Renda: {ld.rendaFamiliar}
+                            </span>
+                          )}
+                          {typeof ld.possuiFgts === 'boolean' && (
+                            <span className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                              FGTS: {ld.possuiFgts ? 'Sim' : 'Não'}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {/* ─── BLOCO DOSSIÊ PÓLEN (GOOGLE ENRICHMENT) ─── */}
+                      {dossie && (
+                        <div className="mt-2 rounded-xl border border-emerald-500/35 bg-emerald-950/15 p-2.5 space-y-1.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-[#10b981]">
+                              <Search size={11} /> Dossiê Pólen
+                            </span>
+                            <span className={`rounded-full border px-1.5 py-0.5 text-[9px] font-black uppercase ${classeBadgeConfianca}`}>
+                              Confiança: {nivelConfianca}
+                            </span>
+                          </div>
+
+                          {(dossie.ocupacaoProvavel || dossie.empresaOuSetor) && (
+                            <p className="text-[11px] font-semibold text-slate-200 leading-snug">
+                              💼 {dossie.ocupacaoProvavel || 'Ocupação não identificada'}
+                              {dossie.empresaOuSetor && dossie.empresaOuSetor !== 'Não identificado'
+                                ? ` · ${dossie.empresaOuSetor}`
+                                : ''}
+                            </p>
+                          )}
+
+                          {dossie.resumoParaCorretor && (
+                            <p className="text-[10.5px] text-slate-300 leading-relaxed">
+                              {dossie.resumoParaCorretor}
+                            </p>
+                          )}
+
+                          {Array.isArray(dossie.linksPublicos) && dossie.linksPublicos.length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {dossie.linksPublicos.slice(0, 3).map((url, idx) => {
+                                let rotulo = `Fonte ${idx + 1}`;
+                                if (/linkedin\.com/i.test(url)) rotulo = 'LinkedIn';
+                                else if (/instagram\.com/i.test(url)) rotulo = 'Instagram';
+                                return (
+                                  <a
+                                    key={idx}
+                                    href={url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-[#020408] px-1.5 py-0.5 text-[9.5px] font-bold text-[#10b981] hover:underline"
+                                  >
+                                    {rotulo} <ExternalLink size={9} />
+                                  </a>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <p className="text-[11px] text-slate-300 truncate">👔 {lead.corretorResponsavel || 'Plantão'}</p>
+                        {onSimularCredito && (
+                          <button
+                            onClick={() => onSimularCredito(lead)}
+                            title="Abrir o correspondente com este lead pré-carregado"
+                            className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-[#10b981] text-[10px] font-bold text-[#10b981] cursor-pointer transition"
+                          >
+                            🏦 Simular
+                          </button>
+                        )}
+                        {onRepassarLead && (
+                          <button
+                            onClick={() => onRepassarLead(lead)}
+                            title="Repassar para o próximo corretor ativo na roleta"
+                            className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-[#10b981] text-[10px] font-bold text-[#10b981] cursor-pointer transition"
+                          >
+                            🔀 Repassar
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="pt-2 flex flex-wrap gap-1.5">
+                        <button
+                          onClick={() =>
+                            onAbrirWhatsApp?.(
+                              lead.telefone,
+                              `Olá ${lead.nome}! Aqui é da imobiliária. Separei excelentes opções de ${lead.interesse} em ${lead.bairro || 'sua região'}!`,
+                            )
+                          }
+                          style={{ backgroundColor: '#10b981' }}
+                          className="flex-1 py-1.5 px-2 rounded-lg text-white hover:opacity-90 text-[11px] font-bold cursor-pointer"
+                        >
+                          💬 Chamar Zap
+                        </button>
+                        <select
+                          value={
+                            lead.estagio === 'Qualificado IA'
+                              ? 'Em Atendimento'
+                              : lead.estagio === 'Proposta / Fechamento'
+                                ? 'Fechado'
+                                : lead.estagio || 'Novo Lead'
+                          }
+                          onChange={(e) => handleAtualizarEstagio(lead.id, e.target.value)}
+                          className="bg-slate-900 border border-slate-700 rounded-lg text-[11px] text-slate-200 px-2 py-1"
+                        >
+                          <option value="Novo Lead">Novo Lead</option>
+                          <option value="Em Atendimento">Em Atendimento</option>
+                          <option value="Visita Agendada">Visita Agendada</option>
+                          <option value="Fechado">Fechado</option>
+                        </select>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           );

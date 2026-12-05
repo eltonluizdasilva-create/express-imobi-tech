@@ -126,7 +126,7 @@ html.tema-claro .tarja-aviso {
 }
 
 /* Texto — preserva botões/pílulas coloridas */
-.tema-claro [class*="text-white"]:not([class*="bg-emerald"]):not([class*="bg-[#10b981]"]):not([class*="bg-amber"]):not([class*="bg-violet"]):not([class*="bg-purple"]):not([class*="bg-teal"]):not([class*="bg-sky"]):not([class*="bg-blue"]):not([class*="bg-red"]):not([class*="bg-rose"]):not([class*="bg-pink"]):not([class*="bg-green"]):not([class*="bg-indigo"]):not([class*="bg-orange"]):not([class*="bg-cyan"]):not([class*="bg-lime"]):not([class*="bg-[#075E54]"]):not([class*="bg-gradient-to-r"]) {
+.tema-claro [class*="text-white"]:not([data-escuro]):not([class*="bg-emerald"]):not([class*="bg-[#10b981]"]):not([class*="bg-amber"]):not([class*="bg-violet"]):not([class*="bg-purple"]):not([class*="bg-teal"]):not([class*="bg-sky"]):not([class*="bg-blue"]):not([class*="bg-red"]):not([class*="bg-rose"]):not([class*="bg-pink"]):not([class*="bg-green"]):not([class*="bg-indigo"]):not([class*="bg-orange"]):not([class*="bg-cyan"]):not([class*="bg-lime"]):not([class*="bg-[#075E54]"]):not([class*="bg-gradient-to-r"]) {
   color: #0f172a !important;
 }
 
@@ -266,6 +266,52 @@ html.tema-claro .hero-destaque {
 .tema-claro .whatsapp-barra { background-color: #075E54 !important; color: #ffffff !important; }
 .tema-claro .whatsapp-barra .whatsapp-barra-titulo { color: #ffffff !important; }
 .tema-claro .whatsapp-barra .whatsapp-barra-status { color: #a7f3d0 !important; }
+.tema-claro .whatsapp-barra .whatsapp-barra-digitando { color: #4ade80 !important; }
+
+/* Blocos escuros na configuração/simulador da Pólen: preserva fundo #020408 e texto claro */
+.tema-claro [data-bloco-escuro="true"] {
+  background-color: #020408 !important;
+  border-color: #1e293b !important;
+  color: #f1f5f9 !important;
+  color-scheme: dark;
+}
+.tema-claro [data-bloco-escuro="true"] [data-escuro],
+.tema-claro [data-escuro="titulo"] {
+  color: #ffffff !important;
+}
+.tema-claro [data-bloco-escuro="true"] [class*="text-slate-1"],
+.tema-claro [data-bloco-escuro="true"] [class*="text-slate-2"],
+.tema-claro [data-bloco-escuro="true"] [class*="text-slate-3"] {
+  color: #cbd5e1 !important;
+}
+.tema-claro [data-bloco-escuro="true"] [class*="text-slate-4"] {
+  color: #94a3b8 !important;
+}
+.tema-claro input[data-bloco-escuro="true"],
+.tema-claro textarea[data-bloco-escuro="true"],
+.tema-claro select[data-bloco-escuro="true"],
+.tema-claro [data-bloco-escuro="true"] input,
+.tema-claro [data-bloco-escuro="true"] textarea,
+.tema-claro [data-bloco-escuro="true"] select {
+  background-color: #020408 !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+  -webkit-text-fill-color: #f1f5f9 !important;
+}
+.tema-claro input[data-bloco-escuro="true"]::placeholder,
+.tema-claro textarea[data-bloco-escuro="true"]::placeholder,
+.tema-claro [data-bloco-escuro="true"] input::placeholder,
+.tema-claro [data-bloco-escuro="true"] textarea::placeholder {
+  color: #94a3b8 !important;
+  -webkit-text-fill-color: #94a3b8 !important;
+  opacity: 1 !important;
+}
+html:not(.tema-claro) .polen-subtitulo-externo {
+  color: #cbd5e1;
+}
+html:not(.tema-claro) .polen-label-externo {
+  color: #e2e8f0;
+}
 
 /* ==========================================================================
    ACESSIBILIDADE — foco visível para navegação por teclado (D-22.04)

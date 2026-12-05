@@ -505,17 +505,27 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Corpo inválido' });
   }
 
-  const nome = String(corpo.provider || 'gemini').toLowerCase();
-  const provedor = PROVEDORES[nome];
-  if (!provedor) {
+  const nomePrimario = String(corpo.provider || 'gemini').toLowerCase();
+  const provedorPrimario = PROVEDORES[nomePrimario];
+  if (!provedorPrimario) {
     return res.status(400).json({ error: 'Provedor não suportado', suportados: Object.keys(PROVEDORES) });
   }
 
-  const chave = lerChave(provedor.env);
-  if (!chave.presente) {
+  const nomeFallback = corpo.fallbackProvider
+    ? String(corpo.fallbackProvider).toLowerCase()
+    : '';
+  const provedorFallback =
+    nomeFallback && nomeFallback !== nomePrimario && PROVEDORES[nomeFallback]
+      ? PROVEDORES[nomeFallback]
+      : null;
+
+  const chavePrimaria = lerChave(provedorPrimario.env);
+  const chaveFallback = provedorFallback ? lerChave(provedorFallback.env) : { presente: false, valor: '' };
+
+  if (!chavePrimaria.presente && !chaveFallback.presente) {
     return res.status(503).json({
-      error: `Provedor '${nome}' não configurado no servidor`,
-      variavel: provedor.env,
+      error: `Provedor '${nomePrimario}' não configurado no servidor`,
+      variavel: provedorPrimario.env,
       hint: 'Cadastre a variável na Vercel e faça redeploy sem cache.',
     });
   }
@@ -542,11 +552,6 @@ export default async function handler(req, res) {
     corpo.midias,
     corpo.media,
   ]);
-  const avisos = [...avisosArquivos];
-  const arquivosEnviaveis = provedor.tipo === 'gemini' ? arquivos : [];
-  if (arquivos.length && provedor.tipo !== 'gemini') {
-    avisos.push(`Provedor ${nome} não aceita imagem/áudio/PDF nesta API — use gemini para análise de mídia.`);
-  }
 
   const temperatura = Number.isFinite(corpo.temperature)
     ? Math.min(Math.max(corpo.temperature, 0), 2)
@@ -557,74 +562,109 @@ export default async function handler(req, res) {
     ? Math.min(Math.max(Math.trunc(corpo.maxTokens), 1), MAX_TOKENS_TETO)
     : MAX_TOKENS_PADRAO;
 
-  // Cadeia de tentativa: modelo pedido (se válido) + os seguintes da lista.
-  const pedido = typeof corpo.model === 'string' ? corpo.model : '';
-  const inicio = pedido && provedor.cadeia.includes(pedido)
-    ? provedor.cadeia.indexOf(pedido)
-    : 0;
-  const candidatos = provedor.cadeia.slice(inicio, inicio + MAX_TENTATIVAS);
+  // Monta fila de provedores: primário (se tiver chave) + fallback opcional (se tiver chave)
+  const filaProvedores = [];
+  if (chavePrimaria.presente) {
+    const pedido = typeof corpo.model === 'string' ? corpo.model : '';
+    const inicio = pedido && provedorPrimario.cadeia.includes(pedido)
+      ? provedorPrimario.cadeia.indexOf(pedido)
+      : 0;
+    filaProvedores.push({
+      nome: nomePrimario,
+      provedor: provedorPrimario,
+      chave: chavePrimaria.valor,
+      candidatos: provedorPrimario.cadeia.slice(inicio, inicio + MAX_TENTATIVAS),
+      ehFallback: false,
+    });
+  }
+  if (provedorFallback && chaveFallback.presente) {
+    filaProvedores.push({
+      nome: nomeFallback,
+      provedor: provedorFallback,
+      chave: chaveFallback.valor,
+      candidatos: provedorFallback.cadeia.slice(0, MAX_TENTATIVAS),
+      ehFallback: true,
+    });
+  }
 
   let ultimo = null;
+  const todasTentativas = [];
 
-  for (const modelo of candidatos) {
-    const controle = new AbortController();
-    const timer = setTimeout(() => controle.abort(), TIMEOUT_MS);
-    try {
-      const { url, init } = montarRequisicao(
-        nome, provedor, modelo, mensagens, temperatura, maxTokens, chave.valor,
-        arquivosEnviaveis,
-      );
-      const resposta = await fetch(url, { ...init, signal: controle.signal });
-      const bruto = await resposta.text();
+  for (const etapa of filaProvedores) {
+    const avisos = [...avisosArquivos];
+    const arquivosEnviaveis = etapa.provedor.tipo === 'gemini' ? arquivos : [];
+    if (arquivos.length && etapa.provedor.tipo !== 'gemini') {
+      avisos.push(`Provedor ${etapa.nome} não aceita imagem/áudio/PDF nesta API — use gemini para análise de mídia.`);
+    }
+    if (etapa.ehFallback) {
+      avisos.push(`Fallback acionado automaticamente (${nomePrimario} -> ${etapa.nome}).`);
+    }
 
-      if (resposta.ok) {
-        const textoCru = extrairTexto(provedor.tipo, bruto);
-        if (!textoCru) {
-          ultimo = { status: 502, modelo, mensagem: 'Resposta sem texto', bruto };
-          continue;
+    for (const modelo of etapa.candidatos) {
+      todasTentativas.push(`${etapa.nome}:${modelo}`);
+      const controle = new AbortController();
+      const timer = setTimeout(() => controle.abort(), TIMEOUT_MS);
+      try {
+        const { url, init } = montarRequisicao(
+          etapa.nome, etapa.provedor, modelo, mensagens, temperatura, maxTokens, etapa.chave,
+          arquivosEnviaveis,
+        );
+        const resposta = await fetch(url, { ...init, signal: controle.signal });
+        const bruto = await resposta.text();
+
+        if (resposta.ok) {
+          const textoCru = extrairTexto(etapa.provedor.tipo, bruto);
+          if (!textoCru) {
+            ultimo = { nome: etapa.nome, status: 502, modelo, mensagem: 'Resposta sem texto', bruto };
+            continue;
+          }
+          const { texto, gatilho, polenMeta } = separarGatilho(textoCru);
+          return res.status(200).json({
+            text: texto,
+            provider: etapa.nome,
+            model: modelo,
+            ...(etapa.ehFallback ? { fallbackUsado: true } : {}),
+            ...(gatilho ? { gatilho } : {}),
+            ...(polenMeta ? { polenMeta } : {}),
+            ...(arquivosEnviaveis.length ? { arquivosEnviados: arquivosEnviaveis.length } : {}),
+            ...(avisos.length ? { avisos } : {}),
+          });
         }
-        const { texto, gatilho } = separarGatilho(textoCru);
-        return res.status(200).json({
-          text: texto, provider: nome, model: modelo,
-          ...(gatilho ? { gatilho } : {}),
-          ...(arquivosEnviaveis.length ? { arquivosEnviados: arquivosEnviaveis.length } : {}),
-          ...(avisos.length ? { avisos } : {}),
-        });
+
+        const mensagem = mensagemDoProvedor(bruto);
+        ultimo = { nome: etapa.nome, status: resposta.status, modelo, mensagem, bruto };
+
+        // Vale trocar de modelo quando o problema é do modelo (404) ou de
+        // capacidade daquele modelo (429/503). Erro de chave/cobrança (401/402/
+        // 403/400) encerra este provedor (mas permite pular para fallbackProvider se houver).
+        const valeTrocar =
+          resposta.status === 404 || resposta.status === 429 || resposta.status === 503 ||
+          /model|not found|not_found|unsupported|high demand/i.test(mensagem);
+        if (!valeTrocar) break;
+      } catch (erro) {
+        const abortado = erro?.name === 'AbortError';
+        const limpo = String(erro?.cause?.code || erro?.message || erro)
+          .replace(/(sk-|gsk_|AQ\.)[A-Za-z0-9._-]+/g, '$1***')
+          .slice(0, 160);
+        ultimo = { nome: etapa.nome, status: abortado ? 504 : 502, modelo, mensagem: limpo, bruto: '' };
+        break;
+      } finally {
+        clearTimeout(timer);
       }
-
-      const mensagem = mensagemDoProvedor(bruto);
-      ultimo = { status: resposta.status, modelo, mensagem, bruto };
-
-      // Vale trocar de modelo quando o problema é do modelo (404) ou de
-      // capacidade daquele modelo (429/503). Erro de chave/cobrança (401/402/
-      // 403/400) não melhora trocando de modelo.
-      const valeTrocar =
-        resposta.status === 404 || resposta.status === 429 || resposta.status === 503 ||
-        /model|not found|not_found|unsupported|high demand/i.test(mensagem);
-      if (!valeTrocar) break;
-    } catch (erro) {
-      const abortado = erro?.name === 'AbortError';
-      // Nunca ecoar cabeçalhos/URLs: só o essencial, e sem padrões de chave.
-      const limpo = String(erro?.cause?.code || erro?.message || erro)
-        .replace(/(sk-|gsk_|AQ\.)[A-Za-z0-9._-]+/g, '$1***')
-        .slice(0, 160);
-      ultimo = { status: abortado ? 504 : 502, modelo, mensagem: limpo, bruto: '' };
-      break;
-    } finally {
-      clearTimeout(timer);
     }
   }
 
+  const nomeFalha = ultimo?.nome || nomePrimario;
   const status = ultimo?.status || 502;
   const mensagem = ultimo?.mensagem || 'Erro desconhecido';
-  console.error(`[api/ai] ${nome} falhou (${status}): ${mensagem}`);
+  console.error(`[api/ai] ${nomeFalha} falhou (${status}): ${mensagem}`);
 
   return res.status(status === 429 ? 429 : 502).json({
-    error: `Falha no provedor ${nome} (HTTP ${status}): ${mensagem}`,
-    provider: nome,
+    error: `Falha no provedor ${nomeFalha} (HTTP ${status}): ${mensagem}`,
+    provider: nomeFalha,
     status,
-    model: ultimo?.modelo || candidatos[0],
-    tentativas: candidatos,
+    model: ultimo?.modelo || provedorPrimario.cadeia[0],
+    tentativas: todasTentativas,
     detail: (ultimo?.bruto || '').slice(0, 800),
     hint: dicaPara(status, mensagem),
   });

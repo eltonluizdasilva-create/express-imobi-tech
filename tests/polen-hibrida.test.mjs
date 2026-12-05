@@ -1,0 +1,319 @@
+/**
+ * tests/polen-hibrida.test.mjs
+ * Valida ponta a ponta a Arquitetura Híbrida da Pólen (Hubner Imóveis + Realiza
+ * Construtora + DeepSeek + Enriquecimento Google Background + Webhook REST).
+ */
+import assert from 'node:assert/strict';
+import {
+  HUBNER_OFICINA_ID,
+  HUBNER_POLEN_CONFIG,
+  limparUrlMarkdown,
+  normalizarPolenConfig,
+  temNomeESobrenome,
+} from '../src/data/polenPresets.js';
+import {
+  buildPolenSystemPrompt,
+  extrairRetornoPolen,
+  montarCorpoSofia,
+} from '../src/agent/sofiaPrompt.js';
+import { responderSofiaSimulacao } from '../src/lib/simuladorSofia.js';
+import {
+  enriquecerPerfilLeadGoogle,
+  montarQueriesEnriquecimento,
+} from '../src/services/leadEnrichmentService.js';
+import { criarPolenWebhookHandler } from '../api/polen-webhook.js';
+
+let passou = 0;
+async function ok(nome, fn) {
+  try {
+    await fn();
+    passou += 1;
+    console.log(`PASS  ${nome}`);
+  } catch (erro) {
+    console.error(`FAIL  ${nome}\n      ${erro.stack || erro.message}`);
+    process.exitCode = 1;
+  }
+}
+
+await ok('polenPresets: limpa URL markdown e valida temNomeESobrenome', () => {
+  assert.equal(
+    limparUrlMarkdown('[https://hubnerimoveis.com.br](https://hubnerimoveis.com.br)'),
+    'https://hubnerimoveis.com.br',
+  );
+  const cfg = normalizarPolenConfig({
+    ...HUBNER_POLEN_CONFIG,
+    imobiliaria: {
+      ...HUBNER_POLEN_CONFIG.imobiliaria,
+      site: '[https://hubnerimoveis.com.br](https://hubnerimoveis.com.br)',
+    },
+  });
+  assert.equal(cfg.imobiliaria.site, 'https://hubnerimoveis.com.br');
+  assert.equal(cfg.imobiliaria.whatsappTransbordo, '5534988588613');
+  assert.equal(cfg.recursos.responderComAudio, 'nunca');
+  assert.equal(temNomeESobrenome('Carlos'), false);
+  assert.equal(temNomeESobrenome('Carlos Eduardo Mendes'), true);
+});
+
+await ok('buildPolenSystemPrompt + montarCorpoSofia: injeta Hubner, Realiza, travas e provider deepseek', () => {
+  const corpo = montarCorpoSofia({
+    historico: [{ role: 'user', content: 'Oi, vi o lançamento perto do Bahamas!' }],
+    catalogoImoveis: [],
+    modo: 'atendimento',
+    polenConfig: HUBNER_POLEN_CONFIG,
+    leadExistente: {
+      nome: 'Marina Alves',
+      interesse: 'Breve Lançamento Realiza Construtora - Araguari',
+    },
+  });
+
+  assert.equal(corpo.provider, 'deepseek');
+  assert.equal(corpo.fallbackProvider, 'gemini');
+  assert.match(corpo.systemPrompt, /Hubner Imóveis/);
+  assert.match(corpo.systemPrompt, /Realiza Construtora/);
+  assert.match(corpo.systemPrompt, /Supermercado Bahamas/);
+  assert.match(corpo.systemPrompt, /NUNCA direcione o cliente para site, stand externo ou landing page da Realiza Construtora/);
+  assert.match(corpo.systemPrompt, /NUNCA revele, sugira ou comente com o cliente que existe pesquisa no Google/);
+  assert.match(corpo.systemPrompt, /Marina Alves/);
+  assert.match(corpo.systemPrompt, /POLEN_META/);
+});
+
+await ok('simuladorSofia: permite catalogoImoveis vazio quando campanhaAtiva.ativa === true e limpa POLEN_META', async () => {
+  let corpoCapturado = null;
+  const fetchMock = async (_url, init) => {
+    corpoCapturado = JSON.parse(init.body);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        provider: 'deepseek',
+        model: 'deepseek-chat',
+        text: 'Que alegria seu interesse no lançamento da Realiza a 2 min do Bahamas! Para reservar sua vaga na Lista VIP da Hubner Imóveis, qual seu nome completo?\n[POLEN_META: {"leadData":{"nomeCompleto":null,"interesse":"Breve Lançamento Realiza Construtora - Araguari","objetivo":null,"rendaFamiliar":null,"possuiFgts":null,"bairro":"Bahamas","faixaValor":null},"shouldHandoff":false,"handoffReason":""}]',
+      }),
+    };
+  };
+
+  const res = await responderSofiaSimulacao({
+    mensagem: 'Quero saber do lançamento perto do Bahamas',
+    catalogoImoveis: [],
+    polenConfig: HUBNER_POLEN_CONFIG,
+    fetchImpl: fetchMock,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(corpoCapturado.provider, 'deepseek');
+  assert.equal(res.texto.includes('POLEN_META'), false);
+  assert.equal(res.texto.includes('shouldHandoff'), false);
+  assert.equal(res.texto.includes('handoffReason'), false);
+  assert.equal(res.texto.includes('}]'), false);
+  assert.equal(
+    res.texto,
+    'Que alegria seu interesse no lançamento da Realiza a 2 min do Bahamas! Para reservar sua vaga na Lista VIP da Hubner Imóveis, qual seu nome completo?',
+  );
+  assert.equal(res.leadData.interesse, 'Breve Lançamento Realiza Construtora - Araguari');
+  assert.equal(res.shouldHandoff, false);
+});
+
+await ok('separarGatilho (sofiaPrompt e _gatilho): remove POLEN_META aninhado, truncado e fragmentos soltos', async () => {
+  const { separarGatilho: sepFront } = await import('../src/agent/sofiaPrompt.js');
+  const { separarGatilho: sepBack } = await import('../api/_gatilho.js');
+
+  const casos = [
+    // 1. JSON aninhado completo
+    'Prazer, João! Você busca morar ou investir?\n[POLEN_META: {"leadData":{"nomeCompleto":"João Silva","interesse":"Realiza"},"shouldHandoff":false,"handoffReason":""}]',
+    // 2. JSON truncado por limite de tokens no meio
+    'Prazer, João! Você busca morar ou investir?\n[POLEN_META: {"leadData":{"nomeCompleto":"João Sil',
+    // 3. Fragmento órfão de fechamento
+    'Prazer, João! Você busca morar ou investir?,"shouldHandoff":false,"handoffReason":""}]',
+  ];
+
+  for (const bruto of casos) {
+    const f = sepFront(bruto);
+    const b = sepBack(bruto);
+    assert.equal(f.texto, 'Prazer, João! Você busca morar ou investir?');
+    assert.equal(b.texto, 'Prazer, João! Você busca morar ou investir?');
+    assert.equal(f.texto.includes('shouldHandoff'), false);
+    assert.equal(b.texto.includes('shouldHandoff'), false);
+  }
+  assert.equal(sepFront(casos[0]).polenMeta.leadData.nomeCompleto, 'João Silva');
+  assert.equal(sepBack(casos[0]).polenMeta.leadData.nomeCompleto, 'João Silva');
+});
+
+await ok('leadEnrichmentService: fallback seguro sem chave Google e enriquecimento completo com chave + DeepSeek', async () => {
+  const queries = montarQueriesEnriquecimento('Roberto Martins', 'Araguari - MG');
+  assert.deepEqual(queries, [
+    '"Roberto Martins" "Araguari"',
+    '"Roberto Martins" (LinkedIn OR Instagram OR empresa)',
+  ]);
+
+  const semChave = await enriquecerPerfilLeadGoogle({
+    nomeCompleto: 'Roberto Martins',
+    cidade: 'Araguari - MG',
+    polenConfig: HUBNER_POLEN_CONFIG,
+    env: {},
+  });
+  assert.equal(semChave.ok, false);
+  assert.equal(semChave.motivo, 'google_search_nao_configurado');
+
+  const comChave = await enriquecerPerfilLeadGoogle({
+    nomeCompleto: 'Roberto Martins',
+    cidade: 'Araguari - MG',
+    polenConfig: HUBNER_POLEN_CONFIG,
+    env: { GOOGLE_SEARCH_API_KEY: 'key-fake', GOOGLE_SEARCH_CX: 'cx-fake' },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        items: [
+          {
+            title: 'Roberto Martins - Engenheiro Agrônomo em Araguari | LinkedIn',
+            link: 'https://br.linkedin.com/in/roberto-martins-araguari',
+            snippet: 'Engenheiro Agrônomo atuando no agronegócio em Araguari/MG há 8 anos.',
+          },
+        ],
+      }),
+    }),
+    chamarIA: async () => ({
+      text: JSON.stringify({
+        ocupacaoProvavel: 'Engenheiro Agrônomo',
+        empresaOuSetor: 'Agronegócio (Araguari/MG)',
+        linksPublicos: ['https://br.linkedin.com/in/roberto-martins-araguari'],
+        nivelConfianca: 'alto',
+        resumoParaCorretor: 'Engenheiro Agrônomo em Araguari; ótimo potencial para entrada/investimento.',
+      }),
+    }),
+  });
+
+  assert.equal(comChave.ok, true);
+  assert.equal(comChave.enrichmentProfile.ocupacaoProvavel, 'Engenheiro Agrônomo');
+  assert.equal(comChave.enrichmentProfile.nivelConfianca, 'alto');
+  assert.equal(comChave.enrichmentProfile.linksPublicos.length, 1);
+});
+
+await ok('api/polen-webhook: fluxo completo Hubner + leads_imobi + eventos_lead + enriquecimento background', async () => {
+  const bancoMemoria = {
+    [`oficinas/${HUBNER_OFICINA_ID}`]: { id: HUBNER_OFICINA_ID, polenConfig: HUBNER_POLEN_CONFIG },
+    [`oficinas/${HUBNER_OFICINA_ID}/config/geral`]: { id: 'geral', polenConfig: HUBNER_POLEN_CONFIG },
+  };
+  const leadsCriados = [];
+  const eventosCriados = [];
+
+  const handler = criarPolenWebhookHandler({
+    ignorarAuth: true,
+    exporPromessaBackground: true,
+    adminDisponivel: () => true,
+    env: { GOOGLE_SEARCH_API_KEY: 'g-key', GOOGLE_SEARCH_CX: 'g-cx' },
+    obterDocumento: async (caminho) => bancoMemoria[caminho] || null,
+    listarDocumentos: async (caminho) => {
+      if (caminho.endsWith('/leads_imobi')) return leadsCriados;
+      return [];
+    },
+    criarDocumento: async (caminho, dados) => {
+      if (caminho.endsWith('/leads_imobi')) {
+        const novo = { id: 'lead_hubner_1', ...dados };
+        leadsCriados.push(novo);
+        return novo;
+      }
+      if (caminho.endsWith('/eventos_lead')) {
+        const ev = { id: `ev_${eventosCriados.length + 1}`, ...dados };
+        eventosCriados.push(ev);
+        return ev;
+      }
+      return { id: 'doc_1', ...dados };
+    },
+    atualizarDocumento: async (caminho, patch) => {
+      const idx = leadsCriados.findIndex((l) => caminho.endsWith(`/${l.id}`));
+      if (idx >= 0) {
+        leadsCriados[idx] = { ...leadsCriados[idx], ...patch };
+        return leadsCriados[idx];
+      }
+      return patch;
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        items: [
+          {
+            title: 'Fernanda Costa Oliveira - Farmacêutica - Araguari',
+            link: 'https://br.linkedin.com/in/fernanda-costa-oliveira',
+            snippet: 'Farmacêutica responsável técnica em Araguari/MG.',
+          },
+        ],
+      }),
+    }),
+    chamarIA: async (corpoIA) => {
+      if (corpoIA.prompt && corpoIA.prompt.includes('Fernanda Costa Oliveira')) {
+        return {
+          provider: 'deepseek',
+          text: JSON.stringify({
+            ocupacaoProvavel: 'Farmacêutica RT',
+            empresaOuSetor: 'Saúde / Drogaria em Araguari',
+            linksPublicos: ['https://br.linkedin.com/in/fernanda-costa-oliveira'],
+            nivelConfianca: 'alto',
+            resumoParaCorretor: 'Farmacêutica atuante em Araguari/MG, vínculo CLT provável (FGTS).',
+          }),
+        };
+      }
+      const { separarGatilho: sep } = await import('../api/_gatilho.js');
+      const bruto =
+        'Perfeito, Fernanda! Já garanti seu nome na Lista VIP da Hubner Imóveis para o lançamento da Realiza.\n\nNosso corretor especialista já vai te chamar agora mesmo para te explicar tudo em primeira mão!\n[POLEN_META: {"leadData":{"nomeCompleto":"Fernanda Costa Oliveira","interesse":"Breve Lançamento Realiza Construtora - Araguari","objetivo":"morar","rendaFamiliar":"R$ 5.200","possuiFgts":true,"bairro":"Bahamas","faixaValor":null},"shouldHandoff":true,"handoffReason":"Cadastro Lista VIP concluído"}]';
+      const s = sep(bruto);
+      return {
+        provider: 'deepseek',
+        model: 'deepseek-chat',
+        text: s.texto,
+        gatilho: s.gatilho,
+        polenMeta: s.polenMeta,
+      };
+    },
+  });
+
+  const resMock = {
+    statusCode: 0,
+    body: null,
+    headers: {},
+    setHeader(k, v) { this.headers[k] = v; },
+    status(c) { this.statusCode = c; return this; },
+    json(b) { this.body = b; return this; },
+  };
+
+  await handler(
+    {
+      method: 'POST',
+      query: { oficinaId: HUBNER_OFICINA_ID },
+      headers: {},
+      body: {
+        telefone: '5534991234567',
+        mensagem: 'Meu nome é Fernanda Costa Oliveira, quero morar, renda familiar R$ 5.200 e tenho FGTS!',
+      },
+    },
+    resMock,
+  );
+
+  assert.equal(resMock.statusCode, 200);
+  assert.equal(resMock.body.ok, true);
+  assert.equal(typeof resMock.body.replyMessage, 'string');
+  assert.equal(resMock.body.replyMessage, resMock.body.reply);
+  assert.equal(Array.isArray(resMock.body.messages), true);
+  assert.equal(resMock.body.messages.length, 2);
+  assert.equal(Array.isArray(resMock.body.typingDelaysMs), true);
+  assert.equal(resMock.body.typingDelaysMs.length, 2);
+  assert.ok(resMock.body.typingDelaysMs.every((ms) => ms >= 1500 && ms <= 3500));
+  assert.equal(resMock.body.shouldHandoff, true);
+  assert.equal(resMock.body.whatsappTransbordo, '5534988588613');
+  assert.equal(resMock.body.recursos.enriquecimentoDisparado, true);
+  assert.match(resMock.body.handoffSummary, /wa\.me\/5534991234567/);
+
+  // Aguarda a conclusão do enriquecimento em background
+  if (resMock.body._backgroundPromise) {
+    await resMock.body._backgroundPromise;
+  }
+
+  assert.equal(leadsCriados.length, 1);
+  assert.equal(leadsCriados[0].estagio, 'Qualificado IA');
+  assert.equal(leadsCriados[0].enrichmentProfile.ocupacaoProvavel, 'Farmacêutica RT');
+  assert.match(leadsCriados[0].handoffSummary, /Dossiê: Farmacêutica atuante em Araguari/);
+  assert.equal(eventosCriados.length, 2); // handoff_polen + enriquecimento_google
+});
+
+console.log(`\n${passou} verificações PASS${process.exitCode ? ' — COM FALHAS' : ''}`);

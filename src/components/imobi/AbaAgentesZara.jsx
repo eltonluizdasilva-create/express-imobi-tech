@@ -150,16 +150,20 @@ export default function AbaAgentesZara({
       return;
     }
 
-    const imovelRef = imoveisDisponiveisSimIA[0] || {};
+    const imovelRef = imoveisDisponiveisSimIA[0] || null;
+    const polenConfigCtx = dadosImobCtx?.polenConfig || null;
+    const campanhaAtivaCtx = Boolean(polenConfigCtx?.campanhaAtiva?.ativa);
     const corretorNomeEfetivo =
       nomeCorretor || auth?.currentUser?.displayName || dadosImobCtx?.nomeResponsavel || 'Corretor responsável';
 
-    const resposta0Tokens = obterRespostaRapida0Tokens({
-      mensagem,
-      imovel: imovelRef,
-      nomeImobiliaria: dadosImobCtx?.nome || dadosImobCtx?.nomeOficina || 'Imobiliária parceira',
-      nomeCorretor: corretorNomeEfetivo,
-    });
+    const resposta0Tokens = !campanhaAtivaCtx && imovelRef
+      ? obterRespostaRapida0Tokens({
+          mensagem,
+          imovel: imovelRef,
+          nomeImobiliaria: polenConfigCtx?.imobiliaria?.nome || dadosImobCtx?.nome || dadosImobCtx?.nomeOficina || 'Imobiliária parceira',
+          nomeCorretor: corretorNomeEfetivo,
+        })
+      : null;
 
     if (resposta0Tokens) {
       setMsgTesteIA('');
@@ -195,8 +199,9 @@ export default function AbaAgentesZara({
         mensagem,
         historico: historicoTesteIA,
         catalogoImoveis: imoveisDisponiveisSimIA,
-        nomeImobiliaria: dadosImobCtx?.nome || dadosImobCtx?.nomeOficina || 'Imobiliária parceira',
+        nomeImobiliaria: polenConfigCtx?.imobiliaria?.nome || dadosImobCtx?.nome || dadosImobCtx?.nomeOficina || 'Imobiliária parceira',
         nomeCorretor: corretorNomeEfetivo,
+        polenConfig: polenConfigCtx,
         cabecalhos: await cabecalhosIA(),
       });
 
@@ -507,7 +512,7 @@ export default function AbaAgentesZara({
             )}
           </div>
 
-          {imoveisDisponiveisSimIA.length === 0 && (
+          {imoveisDisponiveisSimIA.length === 0 && !dadosImobCtx?.polenConfig?.campanhaAtiva?.ativa && (
             <div className="mt-3 rounded-xl border border-[#f59e0b]/40 bg-[#f59e0b]/10 p-3 text-[11px] text-[#f59e0b] space-y-2">
               <p>
                 {Array.isArray(listaImoveis) && listaImoveis.length

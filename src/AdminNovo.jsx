@@ -1745,6 +1745,7 @@ export default function Admin() {
             onAbrirCaptacao={() => setAbaAtiva('captacao_imobi')}
             catalogoImoveis={imoveisDisponiveisSimIA}
             dadosOficina={dadosImobiliaria}
+            oficinaId={imobiliariaId}
             leads={listaLeads}
             childrenMap={childrenSofiaWhatsApp}
           />

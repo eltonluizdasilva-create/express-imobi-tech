@@ -1,28 +1,23 @@
 /**
- * src/lib/simuladorSofia.js — chamada real da Sofia no simulador do painel.
+ * src/lib/simuladorSofia.js — chamada real da Pólen no simulador do painel.
  * ============================================================================
- * Substitui o simulador de regex do `AdminNovo.jsx`, que inventava taxas de
- * juros e fichas fictícias. Aqui nada é inventado:
- *
  *   1. o catálogo vem de `oficinas/{id}/imoveis_imobi` (estado `listaImoveis`),
- *      JÁ filtrado por disponibilidade: vendido, alugado/locado, inativo e
- *      afins nunca são oferecidos ao cliente (`filtrarCatalogoDisponivel`);
- *   2. o prompt/payload é o mesmo do WhatsApp (`src/agent/sofiaPrompt.js`,
- *      D-21.06) em `modo: 'simulacao'`;
- *   3. quem responde é o proxy `/api/ai` — a chave nunca passa pelo navegador;
- *   4. devolvemos apenas o `text` limpo (sem o bloco `[GATILHO_HERMES: ...]`) e,
- *      quando existe, o handoff para a badge discreta do painel (D-21.07).
- *
- * Sem catálogo a função NÃO chama a IA: devolve `catalogo_vazio` para a tela
- * pedir o primeiro cadastro em vez de a Sofia inventar imóvel.
- *
- * Os cabeçalhos (Bearer do Firebase) são injetados pelo chamador
- * (`cabecalhosIA()` de `src/lib/aiAuth.js`), para este módulo continuar testável
- * em Node sem carregar o SDK do Firebase.
+ *      JÁ filtrado por disponibilidade (`filtrarCatalogoDisponivel`);
+ *   2. quando `polenConfig.campanhaAtiva.ativa === true` (cenário de
+ *      pré-lançamento sem tabela oficial, ex.: Realiza Construtora / Hubner),
+ *      o simulador permite chamar a IA mesmo com `catalogoImoveis` vazio;
+ *   3. o prompt/payload é o mesmo do WhatsApp (`src/agent/sofiaPrompt.js`) em
+ *      `modo: 'simulacao'`, com suporte a `provider: 'deepseek'` e fallback;
+ *   4. devolvemos o `text` limpo + `gatilho` + `leadData`, `shouldHandoff` e
+ *      `handoffSummary`.
  * ============================================================================
  */
 
-import { linhaSegura, montarCorpoSofia, separarGatilho } from '../agent/sofiaPrompt.js';
+import {
+  extrairRetornoPolen,
+  linhaSegura,
+  montarCorpoSofia,
+} from '../agent/sofiaPrompt.js';
 
 /**
  * Retorna o período do dia ('Bom dia', 'Boa tarde' ou 'Boa noite')
@@ -59,11 +54,25 @@ export const ACOES_POLEN = Object.freeze([
   { key: 'condominio', rotulo: 'Qual o valor do condomínio?', pergunta: 'Qual o valor do condomínio e IPTU?' },
 ]);
 
-/**
- * Status que tira o imóvel da conversa. Comparação sem acento e sem caixa;
- * status ausente (documento legado) continua valendo — o prompt responde
- * "a confirmar" para o que não existe, mas não descarta o imóvel.
- */
+/** Perguntas rápidas específicas quando há Campanha de Lançamento ativa. */
+export const ACOES_POLEN_CAMPANHA = Object.freeze([
+  {
+    key: 'lancamento_bahamas',
+    rotulo: 'Quero saber do lançamento perto do Bahamas',
+    pergunta: 'Oi! Vi o anúncio do breve lançamento da Realiza perto do Bahamas e quero saber valores!',
+  },
+  {
+    key: 'mcmv_fgts',
+    rotulo: 'Entra no Minha Casa Minha Vida com FGTS?',
+    pergunta: 'Esse lançamento de apartamentos entra no Minha Casa Minha Vida e aceita FGTS?',
+  },
+  {
+    key: 'lista_vip',
+    rotulo: 'Quero entrar na Lista VIP',
+    pergunta: 'Quero garantir prioridade na Lista VIP antes de sair a tabela!',
+  },
+]);
+
 export const STATUS_INDISPONIVEIS = [
   'vendido',
   'alugado',
@@ -147,18 +156,7 @@ function mensagemDeErroHttp(status, dados) {
 }
 
 /**
- * Uma resposta da Sofia real para o simulador.
- *
- * @param {object} opcoes
- * @param {string} opcoes.mensagem           texto digitado como se fosse o cliente
- * @param {Array}  [opcoes.historico]        [{ autor: 'cliente'|'ia', texto }]
- * @param {Array}  [opcoes.catalogoImoveis]  imóveis reais do tenant
- * @param {string} [opcoes.nomeImobiliaria]
- * @param {string} [opcoes.nomeCorretor]
- * @param {object} [opcoes.cabecalhos]       já com Authorization: Bearer <token>
- * @param {Function} [opcoes.fetchImpl]      injeção para teste
- * @returns {Promise<{ok: true, texto: string, gatilho: null|{acao: string, motivo: string}}
- *                 | {ok: false, codigo: string, erro: string}>}
+ * Uma resposta da Pólen real para o simulador (suporta campanha de pré-lançamento sem catálogo).
  */
 export async function responderSofiaSimulacao({
   mensagem = '',
@@ -167,6 +165,9 @@ export async function responderSofiaSimulacao({
   nomeImobiliaria,
   nomeCorretor,
   periodoDia,
+  polenConfig = null,
+  leadExistente = null,
+  provider = null,
   cabecalhos = { 'Content-Type': 'application/json' },
   fetchImpl,
 } = {}) {
@@ -177,7 +178,9 @@ export async function responderSofiaSimulacao({
 
   const cadastrados = (Array.isArray(catalogoImoveis) ? catalogoImoveis : []).filter(Boolean);
   const catalogo = filtrarCatalogoDisponivel(cadastrados);
-  if (!catalogo.length) {
+  const campanhaAtiva = Boolean(polenConfig?.campanhaAtiva?.ativa);
+
+  if (!catalogo.length && !campanhaAtiva) {
     return cadastrados.length
       ? { ok: false, codigo: 'sem_disponiveis', erro: AVISO_SEM_DISPONIVEIS }
       : { ok: false, codigo: 'catalogo_vazio', erro: AVISO_CATALOGO_VAZIO };
@@ -189,14 +192,18 @@ export async function responderSofiaSimulacao({
   }
 
   const periodo = periodoDia || getPeriodoDiaBrasilia();
+  const mensagensConversa = [...historicoParaMensagens(historico), { role: 'user', content: texto }];
 
   const corpo = montarCorpoSofia({
-    historico: [...historicoParaMensagens(historico), { role: 'user', content: texto }],
+    historico: mensagensConversa,
     catalogoImoveis: catalogo,
     modo: 'simulacao',
     nomeImobiliaria,
     nomeCorretor,
     periodoDia: periodo,
+    polenConfig,
+    leadExistente,
+    provider,
   });
 
   let resposta;
@@ -221,14 +228,28 @@ export async function responderSofiaSimulacao({
   }
 
   const bruto = typeof dados?.text === 'string' ? dados.text : '';
-  // O proxy já remove o bloco; o espelho garante que nada vaze se o deploy
-  // estiver defasado ou se o texto vier de outro provedor.
-  const { texto: limpo, gatilho: gatilhoNoTexto } = separarGatilho(bruto);
-  const gatilho = normalizarGatilho(dados?.gatilho) || gatilhoNoTexto;
+  const extraido = extrairRetornoPolen({
+    textoBruto: bruto,
+    gatilhoExterno: normalizarGatilho(dados?.gatilho),
+    polenMetaExterno: dados?.polenMeta || null,
+    mensagens: mensagensConversa,
+    leadExistente,
+    polenConfig,
+  });
 
-  if (!limpo) {
+  const gatilhoFinal = normalizarGatilho(extraido.gatilho);
+
+  if (!extraido.texto) {
     return { ok: false, codigo: 'vazio', erro: 'A IA não devolveu texto nesta tentativa. Reformule a mensagem e tente de novo.' };
   }
 
-  return { ok: true, texto: limpo, gatilho: gatilho || null };
+  return {
+    ok: true,
+    texto: extraido.texto,
+    gatilho: gatilhoFinal || null,
+    leadData: extraido.leadData,
+    shouldHandoff: extraido.shouldHandoff,
+    handoffSummary: extraido.handoffSummary,
+    provider: dados?.provider || corpo.provider,
+  };
 }

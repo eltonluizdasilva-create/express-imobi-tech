@@ -1,0 +1,629 @@
+/**
+ * api/polen-webhook.js — Webhook Oficial da Agente Pólen (WhatsApp / OpenBot)
+ * ============================================================================
+ * POST /api/polen-webhook?oficinaId=hubner_imoveis&token=<segredo>
+ *
+ * Fluxo ponta a ponta na estrutura canônica do projeto:
+ *   1. Valida `oficinaId` e token em tempo constante (`configuracoes/polen`,
+ *      `configuracoes/portais`, `POLEN_WEBHOOK_SECRET` ou `WEBHOOK_SECRET`,
+ *      ou ID token Firebase para testes autenticados do painel).
+ *   2. Carrega `oficinas/{oficinaId}` e `oficinas/{oficinaId}/config/geral`,
+ *      mesclando `polenConfig` (Core Geral + Camada Específica do tenant).
+ *   3. Localiza lead existente em `oficinas/{oficinaId}/leads_imobi` pelo
+ *      telefone normalizado e recupera histórico de conversa + dados do CRM.
+ *   4. Chama o motor da Pólen via DeepSeek (`deepseek-chat` com fallback
+ *      automático para `gemini`), extraindo `leadData`, `shouldHandoff` e
+ *      `handoffSummary` sem vazar tags internas ao cliente.
+ *   5. Cria/atualiza o lead em `oficinas/{oficinaId}/leads_imobi` e grava
+ *      evento auditável em `oficinas/{oficinaId}/eventos_lead`.
+ *   6. Dispara em background (assíncrono, sem atrasar o HTTP 200 do WhatsApp)
+ *      o enriquecimento via Google Custom Search API assim que o lead informa
+ *      nome + sobrenome e `polenConfig.recursos.enriquecimentoGoogle === true`.
+ * ============================================================================
+ */
+
+import { validarToken } from '../src/lib/portais.js';
+import { normalizarPolenConfig, temNomeESobrenome } from '../src/data/polenPresets.js';
+import { filtrarCatalogoDisponivel, normalizarGatilho } from '../src/lib/simuladorSofia.js';
+import {
+  calcularTypingDelaysMs,
+  extrairRetornoPolen,
+  montarCorpoSofia,
+  quebrarEmBaloesWhatsApp,
+} from '../src/agent/sofiaPrompt.js';
+import { executarEnriquecimentoBackground, lerConfigGoogleSearch } from '../src/services/leadEnrichmentService.js';
+import { verificarIdToken } from './_authToken.js';
+import { separarGatilho } from './_gatilho.js';
+import {
+  adminDisponivel,
+  atualizarDocumento,
+  criarDocumento,
+  erroDeCredencial,
+  listarDocumentos,
+  obterDocumento,
+} from './_firestoreAdmin.js';
+
+const RX_OFICINA = /^[A-Za-z0-9_-]{3,64}$/;
+const MAX_HISTORICO_SALVO = 12;
+
+const janelas = new Map();
+function excedeuRateLimit(ip, max = 60) {
+  const agora = Date.now();
+  const w = janelas.get(ip);
+  if (!w || agora - w.inicio > 60_000) {
+    janelas.set(ip, { inicio: agora, total: 1 });
+    return false;
+  }
+  w.total += 1;
+  return w.total > max;
+}
+
+function lerCorpo(req) {
+  if (req.body && typeof req.body === 'object') return req.body;
+  if (typeof req.body === 'string' && req.body.trim()) {
+    try {
+      return JSON.parse(req.body);
+    } catch {
+      const params = new URLSearchParams(req.body);
+      return Object.fromEntries(params.entries());
+    }
+  }
+  return {};
+}
+
+export function normalizarTelefoneLead(valor) {
+  const digitos = String(valor || '')
+    .replace(/@s\.whatsapp\.net|@c\.us|@lid/gi, '')
+    .replace(/\D/g, '');
+  if (digitos.length > 11 && digitos.startsWith('55')) return digitos.slice(2);
+  return digitos;
+}
+
+/**
+ * Extrai telefone, mensagem, nome de perfil e mídia de payloads variados
+ * (OpenBot, Evolution API, Z-API, Cloud API ou JSON direto).
+ */
+export function interpretarMensagemEntrada(corpo = {}) {
+  const data = corpo?.data && typeof corpo.data === 'object' ? corpo.data : corpo;
+  const key = data?.key && typeof data.key === 'object' ? data.key : {};
+  const msgObj = data?.message && typeof data.message === 'object' ? data.message : {};
+
+  // Ignora mensagens enviadas pelo próprio bot (echo loop protection)
+  const fromMe = Boolean(data?.fromMe ?? key?.fromMe ?? corpo?.fromMe);
+
+  const telefoneBruto =
+    corpo?.telefone ||
+    corpo?.phone ||
+    corpo?.from ||
+    corpo?.sender ||
+    data?.telefone ||
+    data?.phone ||
+    data?.from ||
+    key?.remoteJid ||
+    data?.remoteJid ||
+    '';
+
+  const textoMensagem = String(
+    (typeof corpo?.mensagem === 'string' ? corpo.mensagem : '') ||
+    (typeof corpo?.message === 'string' ? corpo.message : '') ||
+    (typeof corpo?.text === 'string' ? corpo.text : '') ||
+    (typeof corpo?.body === 'string' ? corpo.body : '') ||
+    (typeof data?.text === 'string' ? data.text : '') ||
+    data?.text?.message ||
+    msgObj?.conversation ||
+    msgObj?.extendedTextMessage?.text ||
+    '',
+  ).trim();
+
+  const nomeContato = String(
+    corpo?.pushName ||
+    corpo?.nomeContato ||
+    corpo?.senderName ||
+    data?.pushName ||
+    data?.senderName ||
+    '',
+  ).trim().slice(0, 100);
+
+  const recebeuAudio = Boolean(
+    corpo?.tipoMidia === 'audio' ||
+    data?.messageType === 'audioMessage' ||
+    msgObj?.audioMessage,
+  );
+
+  const arquivos = Array.isArray(corpo?.arquivos) ? corpo.arquivos : [];
+
+  return {
+    fromMe,
+    telefone: normalizarTelefoneLead(telefoneBruto),
+    telefoneBruto: String(telefoneBruto || '').trim(),
+    mensagem: textoMensagem,
+    nomeContato,
+    recebeuAudio,
+    arquivos,
+  };
+}
+
+function extrairNumeroOrcamento(faixaValor) {
+  const txt = String(faixaValor || '').toLowerCase();
+  if (!txt) return 0;
+  const limpo = txt.replace(/r\$\s*/gi, '').trim();
+  const milMatch = limpo.match(/(\d+(?:[.,]\d+)?)\s*mil\b/);
+  if (milMatch) {
+    const n = Number(milMatch[1].replace(',', '.'));
+    return Number.isFinite(n) ? Math.round(n * 1000) : 0;
+  }
+  const numBruto = Number(limpo.replace(/\./g, '').replace(',', '.').replace(/[^\d.]/g, ''));
+  return Number.isFinite(numBruto) && numBruto > 0 ? Math.round(numBruto) : 0;
+}
+
+function lerChaveEnv(nome) {
+  const b = process.env[nome];
+  if (!b) return '';
+  return String(b).trim().replace(/^bearer\s+/i, '').replace(/^["']|["']$/g, '').trim();
+}
+
+/**
+ * Executa a chamada de IA no servidor (DeepSeek primário -> fallback Gemini),
+ * espelhando a lógica de `api/ai.js` sem exigir roundtrip HTTP externo.
+ */
+async function chamarMotorIAServidor(corpoIA, fetchImpl = globalThis.fetch) {
+  const provedores = {
+    deepseek: {
+      tipo: 'openai',
+      url: 'https://api.deepseek.com/chat/completions',
+      chave: lerChaveEnv('DEEPSEEK_API_KEY'),
+      modelos: ['deepseek-chat', 'deepseek-reasoner'],
+    },
+    gemini: {
+      tipo: 'gemini',
+      chave: lerChaveEnv('GEMINI_API_KEY'),
+      modelos: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'],
+    },
+  };
+
+  const ordem = [];
+  const prim = provedores[corpoIA.provider] || provedores.deepseek;
+  if (prim?.chave) ordem.push({ nome: corpoIA.provider || 'deepseek', ...prim });
+  if (corpoIA.fallbackProvider && provedores[corpoIA.fallbackProvider]?.chave && corpoIA.fallbackProvider !== corpoIA.provider) {
+    ordem.push({ nome: corpoIA.fallbackProvider, ...provedores[corpoIA.fallbackProvider] });
+  }
+  if (!ordem.length && provedores.gemini.chave) {
+    ordem.push({ nome: 'gemini', ...provedores.gemini });
+  }
+  if (!ordem.length) {
+    throw new Error('Nenhuma chave de IA (DEEPSEEK_API_KEY / GEMINI_API_KEY) configurada no servidor.');
+  }
+
+  const mensagens = [
+    ...(corpoIA.systemPrompt ? [{ role: 'system', content: corpoIA.systemPrompt }] : []),
+    ...(Array.isArray(corpoIA.messages) ? corpoIA.messages : []),
+    ...(corpoIA.prompt ? [{ role: 'user', content: corpoIA.prompt }] : []),
+  ];
+
+  let ultimoErro = 'Falha desconhecida na IA';
+
+  for (const prov of ordem) {
+    for (const modelo of prov.modelos) {
+      try {
+        let r;
+        if (prov.tipo === 'gemini') {
+          const sistema = mensagens.filter((m) => m.role === 'system').map((m) => m.content).join('\n');
+          const contents = mensagens
+            .filter((m) => m.role !== 'system')
+            .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+          r = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': prov.chave },
+            body: JSON.stringify({
+              contents,
+              generationConfig: {
+                temperature: corpoIA.temperature ?? 0.25,
+                maxOutputTokens: corpoIA.maxTokens ?? 550,
+              },
+              ...(sistema ? { systemInstruction: { parts: [{ text: sistema }] } } : {}),
+            }),
+            signal: AbortSignal.timeout(25000),
+          });
+        } else {
+          r = await fetchImpl(prov.url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${prov.chave}`,
+            },
+            body: JSON.stringify({
+              model: modelo,
+              messages: mensagens,
+              temperature: corpoIA.temperature ?? 0.25,
+              max_tokens: corpoIA.maxTokens ?? 550,
+            }),
+            signal: AbortSignal.timeout(25000),
+          });
+        }
+
+        const bruto = await r.text();
+        if (!r.ok) {
+          ultimoErro = `${prov.nome}/${modelo} HTTP ${r.status}: ${bruto.slice(0, 160)}`;
+          continue;
+        }
+
+        const dados = JSON.parse(bruto);
+        const textoCru = prov.tipo === 'gemini'
+          ? (dados?.candidates?.[0]?.content?.parts || []).map((p) => p?.text || '').join('').trim()
+          : (dados?.choices?.[0]?.message?.content || '').trim();
+
+        if (!textoCru) {
+          ultimoErro = `${prov.nome}/${modelo}: resposta vazia`;
+          continue;
+        }
+
+        const { texto, gatilho, polenMeta } = separarGatilho(textoCru);
+        return { text: texto, provider: prov.nome, model: modelo, gatilho, polenMeta };
+      } catch (e) {
+        ultimoErro = `${prov.nome}/${modelo}: ${String(e?.message || e).slice(0, 140)}`;
+      }
+    }
+  }
+
+  throw new Error(ultimoErro);
+}
+
+async function autorizarWebhook(req, oficinaId, dbDeps) {
+  const tokenRecebido = String(
+    req.query?.token ||
+    req.headers?.['x-polen-token'] ||
+    req.headers?.['x-webhook-secret'] ||
+    '',
+  ).trim();
+
+  const authHeader = String(req.headers?.authorization || req.headers?.Authorization || '').trim();
+
+  // 1. Segredo global de webhook no ambiente (OpenBot / conector WhatsApp)
+  const segredoEnv = lerChaveEnv('POLEN_WEBHOOK_SECRET') || lerChaveEnv('WEBHOOK_SECRET');
+  if (tokenRecebido && segredoEnv && validarToken(tokenRecebido, segredoEnv)) {
+    return { ok: true, via: 'env_secret' };
+  }
+  if (authHeader.toLowerCase().startsWith('bearer ') && segredoEnv) {
+    const bearer = authHeader.slice(7).trim();
+    if (validarToken(bearer, segredoEnv)) return { ok: true, via: 'bearer_secret' };
+  }
+
+  // 2. Token específico da oficina em `configuracoes/polen` ou `configuracoes/portais`
+  if (tokenRecebido) {
+    const docPolen = await dbDeps.obterDocumento(`oficinas/${oficinaId}/configuracoes/polen`).catch(() => null);
+    if (docPolen?.token && docPolen.ativo !== false && validarToken(tokenRecebido, docPolen.token)) {
+      return { ok: true, via: 'tenant_polen_token' };
+    }
+    const docPortais = await dbDeps.obterDocumento(`oficinas/${oficinaId}/configuracoes/portais`).catch(() => null);
+    if (docPortais?.token && docPortais.ativo !== false && validarToken(tokenRecebido, docPortais.token)) {
+      return { ok: true, via: 'tenant_portal_token' };
+    }
+  }
+
+  // 3. Firebase ID token válido (testes autenticados a partir do Painel Admin)
+  if (authHeader) {
+    const verificado = await verificarIdToken(authHeader).catch(() => ({ ok: false }));
+    if (verificado?.ok) {
+      return { ok: true, via: 'firebase_auth', uid: verificado.uid };
+    }
+  }
+
+  return { ok: false };
+}
+
+/**
+ * Factory para injeção de dependências em testes automatizados sem rede.
+ */
+export function criarPolenWebhookHandler(deps = {}) {
+  const dbDeps = {
+    adminDisponivel: deps.adminDisponivel || adminDisponivel,
+    obterDocumento: deps.obterDocumento || obterDocumento,
+    listarDocumentos: deps.listarDocumentos || listarDocumentos,
+    criarDocumento: deps.criarDocumento || criarDocumento,
+    atualizarDocumento: deps.atualizarDocumento || atualizarDocumento,
+  };
+  const fetchImpl = deps.fetchImpl || globalThis.fetch;
+  const chamarIA = deps.chamarIA || ((corpoIA) => chamarMotorIAServidor(corpoIA, fetchImpl));
+  const env = deps.env || process.env;
+
+  return async function handler(req, res) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-polen-token, x-webhook-secret');
+
+    if (req.method === 'OPTIONS') return res.status(204).end();
+
+    const corpo = lerCorpo(req);
+    const oficinaId = String(req.query?.oficinaId || corpo?.oficinaId || '').trim();
+
+    if (req.method === 'GET') {
+      const googleCfg = lerConfigGoogleSearch(env);
+      return res.status(200).json({
+        ok: true,
+        servico: 'polen-webhook',
+        oficinaId: oficinaId || null,
+        firestoreAdmin: dbDeps.adminDisponivel(),
+        deepseekConfigurado: Boolean(lerChaveEnv('DEEPSEEK_API_KEY')),
+        geminiFallbackConfigurado: Boolean(lerChaveEnv('GEMINI_API_KEY')),
+        googleSearchConfigurado: googleCfg.configurado,
+      });
+    }
+
+    if (req.method !== 'POST') {
+      return res.status(405).json({ error: 'Use POST (ou GET para diagnóstico)' });
+    }
+
+    if (!RX_OFICINA.test(oficinaId)) {
+      return res.status(400).json({ error: 'oficinaId inválido ou ausente' });
+    }
+
+    if (!dbDeps.adminDisponivel()) {
+      return res.status(503).json(erroDeCredencial());
+    }
+
+    const ip = String(req.headers?.['x-forwarded-for'] || '').split(',')[0].trim() || 'desconhecido';
+    if (excedeuRateLimit(ip)) {
+      return res.status(429).json({ error: 'Muitas requisições' });
+    }
+
+    const auth = deps.ignorarAuth ? { ok: true, via: 'test' } : await autorizarWebhook(req, oficinaId, dbDeps);
+    if (!auth.ok) {
+      return res.status(401).json({
+        error: 'Não autorizado',
+        hint: 'Envie ?token=<segredo>, cabeçalho x-polen-token ou Authorization: Bearer <token>.',
+      });
+    }
+
+    try {
+      const entrada = interpretarMensagemEntrada(corpo);
+      if (entrada.fromMe) {
+        return res.status(200).json({ ok: true, ignorado: true, motivo: 'mensagem_propria' });
+      }
+
+      const [docOficina, docConfigGeral] = await Promise.all([
+        dbDeps.obterDocumento(`oficinas/${oficinaId}`),
+        dbDeps.obterDocumento(`oficinas/${oficinaId}/config/geral`),
+      ]);
+
+      if (!docOficina && !docConfigGeral) {
+        return res.status(404).json({ error: `Oficina '${oficinaId}' não encontrada no Firestore` });
+      }
+
+      const polenConfigBruto = docConfigGeral?.polenConfig || docOficina?.polenConfig || {};
+      const polenConfig = normalizarPolenConfig(polenConfigBruto, docOficina || docConfigGeral || {});
+
+      if (!polenConfig.ativa) {
+        return res.status(200).json({ ok: true, ignorado: true, motivo: 'polen_desativada' });
+      }
+
+      if (!entrada.telefone) {
+        return res.status(422).json({ error: 'Telefone do remetente ausente no payload' });
+      }
+
+      // Tratamento seguro de áudio recebido quando flag `transcreverAudioRecebido` está desligada
+      let mensagemProcessada = entrada.mensagem;
+      if (!mensagemProcessada && entrada.recebeuAudio) {
+        if (!polenConfig.recursos.transcreverAudioRecebido) {
+          const replyAudioOff = `Oi! Aqui é a Pólen, da ${polenConfig.imobiliaria.nome || 'imobiliária'} 😊\n\nNo momento estou em atendimento rápido por texto — pode me escrever em poucas palavras como posso te ajudar hoje?`;
+          const messagesAudioOff = quebrarEmBaloesWhatsApp(replyAudioOff);
+          const typingDelaysAudioOff = calcularTypingDelaysMs(messagesAudioOff, { minMs: 1500, maxMs: 3500 });
+          return res.status(200).json({
+            ok: true,
+            oficinaId,
+            reply: replyAudioOff,
+            replyMessage: replyAudioOff,
+            messages: messagesAudioOff,
+            typingDelaysMs: typingDelaysAudioOff,
+            shouldHandoff: false,
+            recursos: {
+              transcreverAudioRecebido: false,
+              responderComAudio: polenConfig.recursos.responderComAudio,
+              enriquecimentoDisparado: false,
+            },
+          });
+        }
+        mensagemProcessada = 'Segue mensagem de áudio do cliente.';
+      }
+
+      if (!mensagemProcessada) {
+        return res.status(422).json({ error: 'Mensagem de texto vazia' });
+      }
+
+      // 1. Consulta histórico prévio em `oficinas/{oficinaId}/leads_imobi` e catálogo `imoveis_imobi`
+      const [todosLeads, todosImoveis] = await Promise.all([
+        dbDeps.listarDocumentos(`oficinas/${oficinaId}/leads_imobi`, { pageSize: 300 }),
+        dbDeps.listarDocumentos(`oficinas/${oficinaId}/imoveis_imobi`, { pageSize: 300 }),
+      ]);
+
+      const leadExistente = (Array.isArray(todosLeads) ? todosLeads : []).find(
+        (l) => normalizarTelefoneLead(l?.telefone) === entrada.telefone,
+      ) || null;
+
+      const catalogoDisponivel = filtrarCatalogoDisponivel(todosImoveis);
+      const historicoPrevio = Array.isArray(leadExistente?.historicoPolen)
+        ? leadExistente.historicoPolen.filter((m) => m && typeof m.content === 'string')
+        : [];
+
+      const mensagensConversa = [
+        ...historicoPrevio,
+        { role: 'user', content: mensagemProcessada },
+      ];
+
+      // 2. Monta corpo híbrido da Pólen e chama DeepSeek (com fallback Gemini)
+      const corpoIA = montarCorpoSofia({
+        historico: mensagensConversa,
+        catalogoImoveis: catalogoDisponivel,
+        modo: 'atendimento',
+        nomeImobiliaria: polenConfig.imobiliaria.nome,
+        arquivos: polenConfig.recursos.transcreverAudioRecebido ? entrada.arquivos : [],
+        polenConfig,
+        leadExistente: polenConfig.recursos.consultarHistoricoCrm ? leadExistente : null,
+        provider: polenConfig.provider || 'deepseek',
+      });
+
+      const respostaIA = await chamarIA(corpoIA);
+
+      // 3. Extrai retorno limpo + leadData + shouldHandoff + handoffSummary
+      const extraido = extrairRetornoPolen({
+        textoBruto: respostaIA?.text || '',
+        gatilhoExterno: normalizarGatilho(respostaIA?.gatilho),
+        polenMetaExterno: respostaIA?.polenMeta || null,
+        mensagens: mensagensConversa,
+        leadExistente,
+        telefone: entrada.telefone,
+        polenConfig,
+        enrichmentProfile: leadExistente?.enrichmentProfile || null,
+      });
+
+      const agora = new Date();
+      const historicoAtualizado = [
+        ...mensagensConversa,
+        { role: 'assistant', content: extraido.texto },
+      ].slice(-MAX_HISTORICO_SALVO);
+
+      const nomeLeadFinal =
+        extraido.leadData.nomeCompleto ||
+        leadExistente?.nome ||
+        entrada.nomeContato ||
+        `Lead WhatsApp (${entrada.telefone.slice(-4)})`;
+
+      const orcamentoNum = extrairNumeroOrcamento(extraido.leadData.faixaValor) || Number(leadExistente?.orcamento) || 0;
+      const novoEstagio = extraido.shouldHandoff
+        ? 'Qualificado IA'
+        : (leadExistente?.estagio || 'Novo Lead');
+
+      const payloadLead = {
+        nome: nomeLeadFinal,
+        ...(extraido.leadData.nomeCompleto ? { nomeCompleto: extraido.leadData.nomeCompleto } : {}),
+        telefone: entrada.telefone,
+        interesse:
+          extraido.leadData.interesse ||
+          leadExistente?.interesse ||
+          (polenConfig.campanhaAtiva?.ativa ? polenConfig.campanhaAtiva.nome : 'Atendimento WhatsApp Pólen'),
+        bairro:
+          extraido.leadData.bairro ||
+          leadExistente?.bairro ||
+          polenConfig.imobiliaria.cidade ||
+          'A definir',
+        orcamento: orcamentoNum,
+        estagio: novoEstagio,
+        origem: leadExistente?.origem || 'WhatsApp Pólen 24h',
+        leadData: extraido.leadData,
+        shouldHandoff: extraido.shouldHandoff,
+        handoffSummary: extraido.handoffSummary,
+        whatsappTransbordo: polenConfig.imobiliaria.whatsappTransbordo || '',
+        historicoPolen: historicoAtualizado,
+        ultimoContatoEm: agora,
+        ...(novoEstagio !== leadExistente?.estagio ? { etapaAlteradaEm: agora } : {}),
+      };
+
+      let leadSalvo;
+      if (leadExistente?.id) {
+        leadSalvo = await dbDeps.atualizarDocumento(
+          `oficinas/${oficinaId}/leads_imobi/${leadExistente.id}`,
+          payloadLead,
+        );
+      } else {
+        leadSalvo = await dbDeps.criarDocumento(`oficinas/${oficinaId}/leads_imobi`, {
+          ...payloadLead,
+          data_registro: agora.toISOString(),
+          criadoEm: agora,
+          recebidoPorWebhook: true,
+        });
+      }
+
+      const leadId = leadSalvo?.id || leadExistente?.id;
+
+      // 4. Registra evento na subcoleção canônica `eventos_lead`
+      await dbDeps.criarDocumento(`oficinas/${oficinaId}/eventos_lead`, {
+        leadId,
+        telefone: entrada.telefone.slice(0, 20),
+        tipo: extraido.shouldHandoff ? 'handoff_polen' : 'atendimento_polen',
+        canal: 'whatsapp_polen',
+        descricao: extraido.shouldHandoff
+          ? `Transbordo Pólen acionado para ${nomeLeadFinal} (${payloadLead.interesse})`.slice(0, 480)
+          : `Mensagem atendida pela Pólen (${respostaIA?.provider || 'deepseek'})`.slice(0, 480),
+        autor: 'Pólen IA',
+        metadados: {
+          provider: respostaIA?.provider || 'deepseek',
+          shouldHandoff: extraido.shouldHandoff,
+          objetivo: extraido.leadData.objetivo,
+        },
+        criadoEm: agora,
+      });
+
+      // 5. Enriquecimento Google Search em background (assíncrono, não bloqueia resposta)
+      const jaEnriquecidoMesmoNome =
+        leadExistente?.enrichmentProfile?.nomeConsultado &&
+        leadExistente.enrichmentProfile.nomeConsultado === extraido.leadData.nomeCompleto;
+
+      const deveEnriquecer = Boolean(
+        polenConfig.recursos.enriquecimentoGoogle &&
+        temNomeESobrenome(extraido.leadData.nomeCompleto) &&
+        !jaEnriquecidoMesmoNome,
+      );
+
+      let promessaBackground = null;
+      if (deveEnriquecer && leadId) {
+        promessaBackground = executarEnriquecimentoBackground({
+          oficinaId,
+          leadId,
+          leadData: extraido.leadData,
+          telefone: entrada.telefone,
+          polenConfig,
+          atualizarDocFn: dbDeps.atualizarDocumento,
+          criarEventoFn: dbDeps.criarDocumento,
+          chamarIA,
+          env,
+          fetchImpl,
+        }).catch((err) => {
+          console.error('[polen-webhook] Erro no enriquecimento background:', err?.message || err);
+        });
+
+        // Se o runtime serverless expuser `waitUntil`, registra para não encerrar antes de concluir
+        if (typeof req?.waitUntil === 'function') {
+          req.waitUntil(promessaBackground);
+        }
+      }
+
+      // Determina se o conector deve sintetizar áudio na resposta (recurso futuro preparado)
+      const deveResponderAudio =
+        polenConfig.recursos.responderComAudio === 'sempre' ||
+        (polenConfig.recursos.responderComAudio === 'quando_receber_audio' && entrada.recebeuAudio);
+
+      const messages = quebrarEmBaloesWhatsApp(extraido.texto);
+      const typingDelaysMs = calcularTypingDelaysMs(messages, { minMs: 1500, maxMs: 3500 });
+
+      return res.status(200).json({
+        ok: true,
+        oficinaId,
+        leadId,
+        provider: respostaIA?.provider || 'deepseek',
+        reply: extraido.texto,
+        replyMessage: extraido.texto,
+        messages,
+        typingDelaysMs,
+        leadData: extraido.leadData,
+        shouldHandoff: extraido.shouldHandoff,
+        handoffSummary: extraido.handoffSummary,
+        whatsappTransbordo: polenConfig.imobiliaria.whatsappTransbordo || '',
+        recursos: {
+          responderComAudio: polenConfig.recursos.responderComAudio,
+          deveResponderEmAudio: deveResponderAudio,
+          transcreverAudioRecebido: polenConfig.recursos.transcreverAudioRecebido,
+          enriquecimentoDisparado: deveEnriquecer,
+        },
+        ...(deps.exporPromessaBackground && promessaBackground ? { _backgroundPromise: promessaBackground } : {}),
+      });
+    } catch (erro) {
+      if (erro?.semCredencial) return res.status(503).json(erroDeCredencial());
+      console.error('[polen-webhook]', erro?.message || erro);
+      return res.status(500).json({
+        error: 'Falha ao processar mensagem na Pólen',
+        detail: String(erro?.message || erro).slice(0, 220),
+      });
+    }
+  };
+}
+
+export default criarPolenWebhookHandler();
