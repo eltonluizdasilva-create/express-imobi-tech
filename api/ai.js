@@ -50,8 +50,8 @@ const PROVEDORES = {
     tipo: 'openai',
     url: 'https://api.deepseek.com/chat/completions',
     env: 'DEEPSEEK_API_KEY',
-    // deepseek-chat = V3; deepseek-reasoner = R1
-    cadeia: ['deepseek-chat', 'deepseek-reasoner'],
+    // Estritamente deepseek-chat (rápido) na cadeia automática para caber nos 10s da Vercel Hobby
+    cadeia: ['deepseek-chat'],
   },
   groq: {
     tipo: 'openai',
@@ -91,7 +91,10 @@ const LIMITE_MENSAGENS = 40;
 const LIMITE_TOTAL_CARACTERES = 40000;
 const MAX_TOKENS_PADRAO = 800;
 const MAX_TOKENS_TETO = 4096;
-const TIMEOUT_MS = 30000;
+// Limite rígido Vercel Hobby = 10s: 6000ms primário + 3000ms fallback Gemini = 9s (<10s)
+const TIMEOUT_PRIMARIO_MS = 6000;
+const TIMEOUT_FALLBACK_MS = 3000;
+const TIMEOUT_MS = 6000;
 const MAX_TENTATIVAS = 3;
 
 /** Igual a api/places.js: exigir token e o padrao; `false` so em harness. */
@@ -562,28 +565,40 @@ export default async function handler(req, res) {
     ? Math.min(Math.max(Math.trunc(corpo.maxTokens), 1), MAX_TOKENS_TETO)
     : MAX_TOKENS_PADRAO;
 
-  // Monta fila de provedores: primário (se tiver chave) + fallback opcional (se tiver chave)
+  // Monta fila de provedores: primário (se tiver chave) + fallback opcional (se tiver chave).
+  // Na Vercel Hobby (limite rígido de 10s): primário tem 1 tentativa rápida (6000ms) quando há
+  // fallback configurado, e o fallback Gemini Flash tem 3000ms (total máximo <= 9s).
+  const temFallbackAtivo = Boolean(provedorFallback && chaveFallback.presente);
   const filaProvedores = [];
   if (chavePrimaria.presente) {
     const pedido = typeof corpo.model === 'string' ? corpo.model : '';
     const inicio = pedido && provedorPrimario.cadeia.includes(pedido)
       ? provedorPrimario.cadeia.indexOf(pedido)
       : 0;
+    const limiteCandidatosPrimario = temFallbackAtivo ? 1 : MAX_TENTATIVAS;
     filaProvedores.push({
       nome: nomePrimario,
       provedor: provedorPrimario,
       chave: chavePrimaria.valor,
-      candidatos: provedorPrimario.cadeia.slice(inicio, inicio + MAX_TENTATIVAS),
+      candidatos: provedorPrimario.cadeia.slice(inicio, inicio + limiteCandidatosPrimario),
       ehFallback: false,
+      timeoutMs: Number.isFinite(corpo.timeoutPrimarioMs) ? corpo.timeoutPrimarioMs : TIMEOUT_PRIMARIO_MS,
+      maxTokensEfetivo:
+        nomePrimario === 'deepseek' && temFallbackAtivo
+          ? Math.min(maxTokens, 380)
+          : maxTokens,
     });
   }
-  if (provedorFallback && chaveFallback.presente) {
+  if (temFallbackAtivo) {
     filaProvedores.push({
       nome: nomeFallback,
       provedor: provedorFallback,
       chave: chaveFallback.valor,
-      candidatos: provedorFallback.cadeia.slice(0, MAX_TENTATIVAS),
+      // 1 disparo rápido no Gemini Flash (gemini-3.5-flash-lite) para fechar dentro da janela de 3000ms
+      candidatos: provedorFallback.cadeia.slice(0, 1),
       ehFallback: true,
+      timeoutMs: Number.isFinite(corpo.timeoutFallbackMs) ? corpo.timeoutFallbackMs : TIMEOUT_FALLBACK_MS,
+      maxTokensEfetivo: Math.min(maxTokens, 450),
     });
   }
 
@@ -597,16 +612,16 @@ export default async function handler(req, res) {
       avisos.push(`Provedor ${etapa.nome} não aceita imagem/áudio/PDF nesta API — use gemini para análise de mídia.`);
     }
     if (etapa.ehFallback) {
-      avisos.push(`Fallback acionado automaticamente (${nomePrimario} -> ${etapa.nome}).`);
+      avisos.push(`Fallback rápido acionado (${nomePrimario} -> ${etapa.nome}).`);
     }
 
     for (const modelo of etapa.candidatos) {
       todasTentativas.push(`${etapa.nome}:${modelo}`);
       const controle = new AbortController();
-      const timer = setTimeout(() => controle.abort(), TIMEOUT_MS);
+      const timer = setTimeout(() => controle.abort(), etapa.timeoutMs);
       try {
         const { url, init } = montarRequisicao(
-          etapa.nome, etapa.provedor, modelo, mensagens, temperatura, maxTokens, etapa.chave,
+          etapa.nome, etapa.provedor, modelo, mensagens, temperatura, etapa.maxTokensEfetivo, etapa.chave,
           arquivosEnviaveis,
         );
         const resposta = await fetch(url, { ...init, signal: controle.signal });
@@ -634,9 +649,9 @@ export default async function handler(req, res) {
         const mensagem = mensagemDoProvedor(bruto);
         ultimo = { nome: etapa.nome, status: resposta.status, modelo, mensagem, bruto };
 
-        // Vale trocar de modelo quando o problema é do modelo (404) ou de
-        // capacidade daquele modelo (429/503). Erro de chave/cobrança (401/402/
-        // 403/400) encerra este provedor (mas permite pular para fallbackProvider se houver).
+        // Se existe fallback de outro provedor (ex.: Gemini Flash), pula imediatamente sem gastar mais segundos
+        if (temFallbackAtivo && !etapa.ehFallback) break;
+
         const valeTrocar =
           resposta.status === 404 || resposta.status === 429 || resposta.status === 503 ||
           /model|not found|not_found|unsupported|high demand/i.test(mensagem);
@@ -646,7 +661,14 @@ export default async function handler(req, res) {
         const limpo = String(erro?.cause?.code || erro?.message || erro)
           .replace(/(sk-|gsk_|AQ\.)[A-Za-z0-9._-]+/g, '$1***')
           .slice(0, 160);
-        ultimo = { nome: etapa.nome, status: abortado ? 504 : 502, modelo, mensagem: limpo, bruto: '' };
+        ultimo = {
+          nome: etapa.nome,
+          status: abortado ? 504 : 502,
+          modelo,
+          mensagem: abortado ? `Timeout (${etapa.timeoutMs}ms)` : limpo,
+          bruto: '',
+        };
+        // Estouro dos 6000ms no primário cai imediatamente para o fallback Gemini (3000ms)
         break;
       } finally {
         clearTimeout(timer);

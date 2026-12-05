@@ -206,18 +206,41 @@ export async function responderSofiaSimulacao({
     provider,
   });
 
-  let resposta;
-  try {
-    resposta = await buscar('/api/ai', {
-      method: 'POST',
-      headers: cabecalhos,
-      body: JSON.stringify(corpo),
-    });
-  } catch (erro) {
+  let resposta = null;
+  let ultimoErroRede = null;
+  const maxTentativas = 2; // 1 chamada normal + 1 retry automático em falha transitória de rede/504
+
+  for (let tentativa = 1; tentativa <= maxTentativas; tentativa += 1) {
+    try {
+      resposta = await buscar('/api/ai', {
+        method: 'POST',
+        headers: cabecalhos,
+        body: JSON.stringify(corpo),
+      });
+      ultimoErroRede = null;
+      const statusTransitorio = resposta && (resposta.status === 502 || resposta.status === 503 || resposta.status === 504);
+      if (!statusTransitorio || tentativa === maxTentativas) {
+        break;
+      }
+    } catch (erro) {
+      ultimoErroRede = erro;
+      if (tentativa === maxTentativas) {
+        return {
+          ok: false,
+          codigo: 'rede',
+          erro: `Não foi possível falar com o servidor de IA (${erro?.message || 'falha de rede'}).`,
+        };
+      }
+    }
+    // Pausa breve antes da única tentativa extra
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+
+  if (ultimoErroRede) {
     return {
       ok: false,
       codigo: 'rede',
-      erro: `Não foi possível falar com o servidor de IA (${erro?.message || 'falha de rede'}).`,
+      erro: `Não foi possível falar com o servidor de IA (${ultimoErroRede?.message || 'falha de rede'}).`,
     };
   }
 

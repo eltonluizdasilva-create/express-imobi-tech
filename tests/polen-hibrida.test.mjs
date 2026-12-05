@@ -138,6 +138,105 @@ await ok('separarGatilho (sofiaPrompt e _gatilho): remove POLEN_META aninhado, t
   assert.equal(sepBack(casos[0]).polenMeta.leadData.nomeCompleto, 'João Silva');
 });
 
+await ok('simuladorSofia: retry automático único recupera de Failed to fetch transitório', async () => {
+  let chamadas = 0;
+  const fetchIntermitente = async () => {
+    chamadas += 1;
+    if (chamadas === 1) {
+      throw new TypeError('Failed to fetch');
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        provider: 'gemini',
+        model: 'gemini-3.5-flash-lite',
+        text: 'Olá! Aqui é a Pólen da Hubner Imóveis. Qual seu nome completo?',
+      }),
+    };
+  };
+
+  const res = await responderSofiaSimulacao({
+    mensagem: 'Oi, quero saber do lançamento',
+    catalogoImoveis: [],
+    polenConfig: HUBNER_POLEN_CONFIG,
+    fetchImpl: fetchIntermitente,
+  });
+
+  assert.equal(chamadas, 2);
+  assert.equal(res.ok, true);
+  assert.match(res.texto, /Hubner Imóveis/);
+});
+
+await ok('api/ai: timeout curto no DeepSeek dispara fallback imediato para Gemini Flash (<10s Vercel Hobby)', async () => {
+  process.env.AI_REQUIRE_AUTH = 'false';
+  process.env.DEEPSEEK_API_KEY = 'sk-deepseek-teste';
+  process.env.GEMINI_API_KEY = 'AIza-gemini-teste';
+
+  const fetchOriginal = globalThis.fetch;
+  const urlsChamadas = [];
+
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    urlsChamadas.push(u);
+    if (u.includes('api.deepseek.com')) {
+      // Simula DeepSeek travado até o AbortController cortar
+      return new Promise((_, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          const err = new Error('The operation was aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        candidates: [{ content: { parts: [{ text: 'Resposta rápida pelo Gemini Flash!' }] } }],
+      }),
+    };
+  };
+
+  try {
+    const aiHandler = (await import('../api/ai.js?hobby=timeout')).default;
+    const res = {
+      statusCode: 0,
+      body: null,
+      headers: {},
+      setHeader(k, v) { this.headers[k] = v; },
+      status(c) { this.statusCode = c; return this; },
+      json(b) { this.body = b; return this; },
+    };
+
+    const t0 = Date.now();
+    await aiHandler(
+      {
+        method: 'POST',
+        headers: {},
+        body: {
+          provider: 'deepseek',
+          fallbackProvider: 'gemini',
+          timeoutPrimarioMs: 80,
+          timeoutFallbackMs: 500,
+          prompt: 'Quero entrar na Lista VIP',
+        },
+      },
+      res,
+    );
+    const duracao = Date.now() - t0;
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.provider, 'gemini');
+    assert.equal(res.body.fallbackUsado, true);
+    assert.equal(res.body.text, 'Resposta rápida pelo Gemini Flash!');
+    assert.equal(urlsChamadas.length, 2, '1 tentativa no deepseek-chat + 1 fallback imediato no Gemini');
+    assert.ok(duracao < 1000);
+  } finally {
+    globalThis.fetch = fetchOriginal;
+  }
+});
+
 await ok('leadEnrichmentService: fallback seguro sem chave Google e enriquecimento completo com chave + DeepSeek', async () => {
   const queries = montarQueriesEnriquecimento('Roberto Martins', 'Araguari - MG');
   assert.deepEqual(queries, [

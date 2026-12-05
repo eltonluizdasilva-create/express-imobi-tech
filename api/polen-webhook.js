@@ -163,8 +163,8 @@ function lerChaveEnv(nome) {
 }
 
 /**
- * Executa a chamada de IA no servidor (DeepSeek primário -> fallback Gemini),
- * espelhando a lógica de `api/ai.js` sem exigir roundtrip HTTP externo.
+ * Executa a chamada de IA no servidor (DeepSeek primário em 6000ms -> fallback
+ * imediato Gemini Flash em 3000ms), respeitando o teto rígido de 10s da Vercel Hobby.
  */
 async function chamarMotorIAServidor(corpoIA, fetchImpl = globalThis.fetch) {
   const provedores = {
@@ -172,23 +172,35 @@ async function chamarMotorIAServidor(corpoIA, fetchImpl = globalThis.fetch) {
       tipo: 'openai',
       url: 'https://api.deepseek.com/chat/completions',
       chave: lerChaveEnv('DEEPSEEK_API_KEY'),
-      modelos: ['deepseek-chat', 'deepseek-reasoner'],
+      modelos: ['deepseek-chat'],
     },
     gemini: {
       tipo: 'gemini',
       chave: lerChaveEnv('GEMINI_API_KEY'),
-      modelos: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'],
+      modelos: ['gemini-3.5-flash-lite'],
     },
   };
 
   const ordem = [];
   const prim = provedores[corpoIA.provider] || provedores.deepseek;
-  if (prim?.chave) ordem.push({ nome: corpoIA.provider || 'deepseek', ...prim });
+  if (prim?.chave) {
+    ordem.push({
+      nome: corpoIA.provider || 'deepseek',
+      ...prim,
+      timeoutMs: 6000,
+      maxTokens: Math.min(corpoIA.maxTokens ?? 350, 380),
+    });
+  }
   if (corpoIA.fallbackProvider && provedores[corpoIA.fallbackProvider]?.chave && corpoIA.fallbackProvider !== corpoIA.provider) {
-    ordem.push({ nome: corpoIA.fallbackProvider, ...provedores[corpoIA.fallbackProvider] });
+    ordem.push({
+      nome: corpoIA.fallbackProvider,
+      ...provedores[corpoIA.fallbackProvider],
+      timeoutMs: 3000,
+      maxTokens: Math.min(corpoIA.maxTokens ?? 350, 450),
+    });
   }
   if (!ordem.length && provedores.gemini.chave) {
-    ordem.push({ nome: 'gemini', ...provedores.gemini });
+    ordem.push({ nome: 'gemini', ...provedores.gemini, timeoutMs: 6000, maxTokens: 400 });
   }
   if (!ordem.length) {
     throw new Error('Nenhuma chave de IA (DEEPSEEK_API_KEY / GEMINI_API_KEY) configurada no servidor.');
@@ -204,6 +216,8 @@ async function chamarMotorIAServidor(corpoIA, fetchImpl = globalThis.fetch) {
 
   for (const prov of ordem) {
     for (const modelo of prov.modelos) {
+      const controle = new AbortController();
+      const timer = setTimeout(() => controle.abort(), prov.timeoutMs);
       try {
         let r;
         if (prov.tipo === 'gemini') {
@@ -218,11 +232,11 @@ async function chamarMotorIAServidor(corpoIA, fetchImpl = globalThis.fetch) {
               contents,
               generationConfig: {
                 temperature: corpoIA.temperature ?? 0.25,
-                maxOutputTokens: corpoIA.maxTokens ?? 550,
+                maxOutputTokens: prov.maxTokens,
               },
               ...(sistema ? { systemInstruction: { parts: [{ text: sistema }] } } : {}),
             }),
-            signal: AbortSignal.timeout(25000),
+            signal: controle.signal,
           });
         } else {
           r = await fetchImpl(prov.url, {
@@ -235,16 +249,16 @@ async function chamarMotorIAServidor(corpoIA, fetchImpl = globalThis.fetch) {
               model: modelo,
               messages: mensagens,
               temperature: corpoIA.temperature ?? 0.25,
-              max_tokens: corpoIA.maxTokens ?? 550,
+              max_tokens: prov.maxTokens,
             }),
-            signal: AbortSignal.timeout(25000),
+            signal: controle.signal,
           });
         }
 
         const bruto = await r.text();
         if (!r.ok) {
           ultimoErro = `${prov.nome}/${modelo} HTTP ${r.status}: ${bruto.slice(0, 160)}`;
-          continue;
+          break;
         }
 
         const dados = JSON.parse(bruto);
@@ -254,13 +268,19 @@ async function chamarMotorIAServidor(corpoIA, fetchImpl = globalThis.fetch) {
 
         if (!textoCru) {
           ultimoErro = `${prov.nome}/${modelo}: resposta vazia`;
-          continue;
+          break;
         }
 
         const { texto, gatilho, polenMeta } = separarGatilho(textoCru);
         return { text: texto, provider: prov.nome, model: modelo, gatilho, polenMeta };
       } catch (e) {
-        ultimoErro = `${prov.nome}/${modelo}: ${String(e?.message || e).slice(0, 140)}`;
+        const abortado = e?.name === 'AbortError';
+        ultimoErro = abortado
+          ? `${prov.nome}/${modelo}: timeout (${prov.timeoutMs}ms)`
+          : `${prov.nome}/${modelo}: ${String(e?.message || e).slice(0, 140)}`;
+        break;
+      } finally {
+        clearTimeout(timer);
       }
     }
   }

@@ -29,7 +29,8 @@ export const SOFIA_CONFIG = {
   model: null,
   temperature: 0.25,
   maxTokens: 400,
-  maxTokensHibrido: 550,
+  // Enxuto para WhatsApp: respostas curtas (2-3 frases) + [POLEN_META] rápido (<6s no DeepSeek)
+  maxTokensHibrido: 350,
   maxHistoryMessages: 8,
   maxImoveisCatalogo: 15,
   maxArquivos: 3,
