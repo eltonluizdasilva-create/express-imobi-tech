@@ -51,7 +51,21 @@ await ok('polenPresets: limpa URL markdown e valida temNomeESobrenome', () => {
   assert.equal(cfg.imobiliaria.whatsappTransbordo, '5534988588613');
   assert.equal(cfg.recursos.responderComAudio, 'nunca');
   assert.equal(temNomeESobrenome('Carlos'), false);
+  assert.equal(temNomeESobrenome('eu queri'), false);
+  assert.equal(temNomeESobrenome('bom dia'), false);
+  assert.equal(temNomeESobrenome('quero saber'), false);
+  assert.equal(temNomeESobrenome('apartamento bahamas'), false);
+  assert.equal(temNomeESobrenome('quero saber do apê'), false);
   assert.equal(temNomeESobrenome('Carlos Eduardo Mendes'), true);
+  assert.equal(temNomeESobrenome('Mariana Alves de Souza'), true);
+
+  // Mesmo que a IA retorne falso positivo em polenMeta, extrairRetornoPolen barra:
+  const falsoPositivo = extrairRetornoPolen({
+    textoBruto: 'Qual seu nome completo?\n[POLEN_META: {"leadData":{"nomeCompleto":"eu queri","interesse":"Realiza"},"shouldHandoff":false}]',
+    mensagens: [{ role: 'user', content: 'eu queri' }],
+    polenConfig: HUBNER_POLEN_CONFIG,
+  });
+  assert.equal(falsoPositivo.leadData.nomeCompleto, null);
 });
 
 await ok('buildPolenSystemPrompt + montarCorpoSofia: injeta Hubner, Realiza, travas e provider deepseek', () => {
@@ -397,7 +411,9 @@ await ok('api/polen-webhook: fluxo completo Hubner + leads_imobi + eventos_lead 
   assert.equal(resMock.body.messages.length, 2);
   assert.equal(Array.isArray(resMock.body.typingDelaysMs), true);
   assert.equal(resMock.body.typingDelaysMs.length, 2);
-  assert.ok(resMock.body.typingDelaysMs.every((ms) => ms >= 1500 && ms <= 3500));
+  assert.equal(resMock.body.debounceWindowMs, 5000);
+  assert.ok(resMock.body.typingDelaysMs[0] >= 2500 && resMock.body.typingDelaysMs[0] <= 4000);
+  assert.ok(resMock.body.typingDelaysMs[1] >= 2000 && resMock.body.typingDelaysMs[1] <= 3500);
   assert.equal(resMock.body.shouldHandoff, true);
   assert.equal(resMock.body.whatsappTransbordo, '5534988588613');
   assert.equal(resMock.body.recursos.enriquecimentoDisparado, true);

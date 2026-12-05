@@ -19,6 +19,12 @@
  *   6. Dispara em background (assíncrono, sem atrasar o HTTP 200 do WhatsApp)
  *      o enriquecimento via Google Custom Search API assim que o lead informa
  *      nome + sobrenome e `polenConfig.recursos.enriquecimentoGoogle === true`.
+ *   7. CADÊNCIA HUMANA (DEBOUNCE 5000ms + MÚLTIPLOS BALÕES):
+ *      - Recomenda-se que o conector/gateway WhatsApp aguarde `debounceClienteMs: 5000`
+ *        sem novas mensagens do remetente, enviando rajadas agrupadas em
+ *        `mensagensAgrupadas: ["oi", "quero saber do apê"]` (ou `mensagem` unificada);
+ *      - O webhook devolve `messages` (quebradas por `\n\n`) e `typingDelaysMs`
+ *        (`2500–4000ms` antes do 1º balão e `2000–3500ms` antes dos seguintes).
  * ============================================================================
  */
 
@@ -26,6 +32,7 @@ import { validarToken } from '../src/lib/portais.js';
 import { normalizarPolenConfig, temNomeESobrenome } from '../src/data/polenPresets.js';
 import { filtrarCatalogoDisponivel, normalizarGatilho } from '../src/lib/simuladorSofia.js';
 import {
+  DEBOUNCE_CLIENTE_POLEN_MS,
   calcularTypingDelaysMs,
   extrairRetornoPolen,
   montarCorpoSofia,
@@ -103,7 +110,13 @@ export function interpretarMensagemEntrada(corpo = {}) {
     data?.remoteJid ||
     '';
 
+  // Suporta rajadas agrupadas pelo debounce de 5000ms do gateway (`mensagensAgrupadas`)
+  const agrupadas = Array.isArray(corpo?.mensagensAgrupadas)
+    ? corpo.mensagensAgrupadas.map((m) => String(m ?? '').trim()).filter(Boolean).join('\n')
+    : '';
+
   const textoMensagem = String(
+    agrupadas ||
     (typeof corpo?.mensagem === 'string' ? corpo.mensagem : '') ||
     (typeof corpo?.message === 'string' ? corpo.message : '') ||
     (typeof corpo?.text === 'string' ? corpo.text : '') ||
@@ -612,7 +625,12 @@ export function criarPolenWebhookHandler(deps = {}) {
         (polenConfig.recursos.responderComAudio === 'quando_receber_audio' && entrada.recebeuAudio);
 
       const messages = quebrarEmBaloesWhatsApp(extraido.texto);
-      const typingDelaysMs = calcularTypingDelaysMs(messages, { minMs: 1500, maxMs: 3500 });
+      const typingDelaysMs = calcularTypingDelaysMs(messages, {
+        minPrimeiroMs: 2500,
+        maxPrimeiroMs: 4000,
+        minSeguinteMs: 2000,
+        maxSeguinteMs: 3500,
+      });
 
       return res.status(200).json({
         ok: true,
@@ -623,6 +641,7 @@ export function criarPolenWebhookHandler(deps = {}) {
         replyMessage: extraido.texto,
         messages,
         typingDelaysMs,
+        debounceWindowMs: DEBOUNCE_CLIENTE_POLEN_MS,
         leadData: extraido.leadData,
         shouldHandoff: extraido.shouldHandoff,
         handoffSummary: extraido.handoffSummary,

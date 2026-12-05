@@ -266,10 +266,26 @@ export default function Admin() {
   const dadosImobiliaria = dadosImobCtx || dadosLegadoCtx;
 
   // D-23.15 — a aba inicial do painel é a Central de Inteligência
-  // (`mapa_inteligencia`): é o primeiro lugar que o cliente vê ao entrar, com o
-  // mapa de integração visível sem cabeçalho duplicado. Aba gratuita e liberada
-  // para todos os papéis, então nenhuma guarda de plano precisa redirecionar.
-  const [abaAtiva, setAbaAtiva] = useState('mapa_inteligencia');
+  // (`mapa_inteligencia`) ao iniciar nova sessão; durante a sessão ativa,
+  // preservamos a aba escolhida em sessionStorage para que snapshots ou
+  // refreshes assíncronos nunca resetem o usuário de volta para `mapa_inteligencia`.
+  const [abaAtiva, setAbaAtiva] = useState(() => {
+    try {
+      const salva = sessionStorage.getItem('expressimobi:abaAtiva');
+      return salva && typeof salva === 'string' ? salva : 'mapa_inteligencia';
+    } catch {
+      return 'mapa_inteligencia';
+    }
+  });
+  const painelJaMontadoRef = useRef(false);
+
+  useEffect(() => {
+    try {
+      if (abaAtiva) sessionStorage.setItem('expressimobi:abaAtiva', abaAtiva);
+    } catch {
+      /* sessionStorage indisponível */
+    }
+  }, [abaAtiva]);
 
   // --- Conta MASTER da plataforma: só ela vê o alternador de demonstração ---
   // MASTER = VITE_SU (papelLogado 'master') ou custom claim admin=true no token.
@@ -916,13 +932,16 @@ export default function Admin() {
   // ─── Telas de Carregamento e Login ───────────────────────────────────────────
 
   if (carregandoAuth || (logado && !dadosImobiliaria)) {
-    return (
-      <div className="min-h-screen bg-[#020408] text-[#10b981] flex flex-col items-center justify-center gap-4 font-bold">
-        <div className="w-11 h-11 border-4 border-[#10b981] border-t-transparent rounded-full animate-spin" />
-        <p className="tracking-widest text-sm uppercase">Carregando Express Imobi Tech...</p>
-      </div>
-    );
+    if (!painelJaMontadoRef.current) {
+      return (
+        <div className="min-h-screen bg-[#020408] text-[#10b981] flex flex-col items-center justify-center gap-4 font-bold">
+          <div className="w-11 h-11 border-4 border-[#10b981] border-t-transparent rounded-full animate-spin" />
+          <p className="tracking-widest text-sm uppercase">Carregando Express Imobi Tech...</p>
+        </div>
+      );
+    }
   }
+  painelJaMontadoRef.current = true;
 
   if (trialExpirou) return <TelaTrialExpirou setTrialExpirou={setTrialExpirou} />;
   if (bloqueado) return <TelaBloqueado bloqueado={bloqueado} MAIN={IMOBI_PRIMARY} planosSistema={planosSistema} fazerLogout={fazerLogout} />;
@@ -1737,18 +1756,20 @@ export default function Admin() {
         {(abaAtiva === 'sofia_whatsapp' ||
           abaAtiva === 'whatsapp_hub' ||
           abaAtiva === 'secretaria') && (
-          <SofiaWhatsAppTab
-            abaInicial={abaAtiva === 'secretaria' ? 'conexao' : 'simulador'}
-            liberado={sofiaLiberada}
-            onAbrirPlanos={() => setAbaAtiva('meuplano')}
-            onAbrirCopiloto={() => setAbaAtiva('copiloto')}
-            onAbrirCaptacao={() => setAbaAtiva('captacao_imobi')}
-            catalogoImoveis={imoveisDisponiveisSimIA}
-            dadosOficina={dadosImobiliaria}
-            oficinaId={imobiliariaId}
-            leads={listaLeads}
-            childrenMap={childrenSofiaWhatsApp}
-          />
+          <Suspense fallback={<div className="p-8 text-center text-slate-400">Carregando Pólen 24h...</div>}>
+            <SofiaWhatsAppTab
+              abaInicial={abaAtiva === 'secretaria' ? 'conexao' : 'simulador'}
+              liberado={sofiaLiberada}
+              onAbrirPlanos={() => setAbaAtiva('meuplano')}
+              onAbrirCopiloto={() => setAbaAtiva('copiloto')}
+              onAbrirCaptacao={() => setAbaAtiva('captacao_imobi')}
+              catalogoImoveis={imoveisDisponiveisSimIA}
+              dadosOficina={dadosImobiliaria}
+              oficinaId={imobiliariaId}
+              leads={listaLeads}
+              childrenMap={childrenSofiaWhatsApp}
+            />
+          </Suspense>
         )}
 
 

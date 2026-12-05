@@ -1,19 +1,22 @@
 /**
  * src/components/imobi/SimuladorPolen.jsx — telemóvel interativo da Pólen.
  * ============================================================================
- * Suporta tanto o catálogo real (`imoveis_imobi`) quanto campanhas de
- * pré-lançamento sem tabela oficial (`polenConfig.campanhaAtiva.ativa === true`,
- * ex.: Hubner Imóveis + Realiza Construtora), com cadência humana de leitura
- * (~1.2s), status "digitando...", balão animado de 3 pontinhos e entrega
- * sequencial de múltiplos balões separados por `\n\n`.
+ * Recursos de realismo comercial e estabilidade:
+ *   1. Janela de debounce humano de 5000ms: agrupa mensagens picadas enviadas
+ *      em sequência (ex.: "oi" + "quero saber do apê") em um único turno antes
+ *      de acionar a IA.
+ *   2. Cadência natural pós-debounce: "digitando..." por ~2.5s a 4.0s antes do
+ *      1º balão e ~2.0s a 3.5s antes do 2º+ balão (quebrados por `\n\n`).
+ *   3. Pílulas contextuais por turno (Início -> Nome Completo -> Renda/FGTS) +
+ *      botão discreto para ocultar/mostrar sugestões em gravações de tela.
+ *   4. Persistência em `sessionStorage` para não perder o fio da conversa.
  * ============================================================================
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, Rocket, RotateCcw, Send, Sparkles } from 'lucide-react';
+import { Building2, Eye, EyeOff, Rocket, RotateCcw, Send, Sparkles } from 'lucide-react';
 import { cabecalhosIA } from '../../lib/aiAuth';
 import {
   ACOES_POLEN,
-  ACOES_POLEN_CAMPANHA,
   AVISO_CATALOGO_VAZIO,
   AVISO_SEM_DISPONIVEIS,
   descreverHandoff,
@@ -21,8 +24,10 @@ import {
   responderSofiaSimulacao,
 } from '../../lib/simuladorSofia';
 import {
+  DEBOUNCE_CLIENTE_POLEN_MS,
   calcularTypingDelaysMs,
   quebrarEmBaloesWhatsApp,
+  temNomeESobrenome,
 } from '../../agent/sofiaPrompt';
 import { obterRespostaRapida0Tokens } from '../../data/cerebroPolen';
 import { LIMITE_DEMO, podeUsarDemo, registrarUsoDemo, restantesDemo } from '../../lib/limiteDemo';
@@ -31,7 +36,24 @@ import { LIMITE_DEMO, podeUsarDemo, registrarUsoDemo, restantesDemo } from '../.
 export const SAUDACAO_POLEN_SIMULACAO =
   'Olá! Sou a Pólen, secretária comercial 24h da sua imobiliária no WhatsApp. Teste como se fosse um cliente interessado em um imóvel — posso tirar dúvidas sobre valores, condomínio, localização e agendar visitas com base no seu catálogo real.';
 
-const PAUSA_LEITURA_MS = 1200;
+const CHAVE_CHAT_SESSION = 'expressimobi:polenChatSessao';
+const CHAVE_OCULTAR_SUGESTOES = 'expressimobi:polenOcultarSugestoes';
+
+export const SUGESTOES_POR_ETAPA = Object.freeze({
+  inicio: [
+    { key: 'ini_bahamas', rotulo: 'Oi, vi o anúncio perto do Bahamas', pergunta: 'Oi, vi o anúncio perto do Bahamas' },
+    { key: 'ini_valores', rotulo: 'Quero saber valores e condições', pergunta: 'Quero saber valores e condições' },
+    { key: 'ini_mcmv', rotulo: 'Aceita Minha Casa Minha Vida?', pergunta: 'Aceita Minha Casa Minha Vida?' },
+  ],
+  pediuNome: [
+    { key: 'nome_carlos', rotulo: 'Carlos Eduardo Silva', pergunta: 'Carlos Eduardo Silva' },
+    { key: 'nome_mariana', rotulo: 'Mariana Alves Souza', pergunta: 'Mariana Alves Souza' },
+  ],
+  pediuRendaFgts: [
+    { key: 'renda_morar', rotulo: 'Para morar, renda de R$ 4.500 e tenho FGTS', pergunta: 'Para morar, renda de R$ 4.500 e tenho FGTS' },
+    { key: 'renda_investir', rotulo: 'Para investir, renda familiar R$ 6.200', pergunta: 'Para investir, renda familiar R$ 6.200' },
+  ],
+});
 
 function horaAgora() {
   try {
@@ -50,6 +72,53 @@ const historicoInicial = (polenConfig) => {
   return [{ autor: 'ia', texto: saudacao, hora: horaAgora() }];
 };
 
+/**
+ * Seleciona as sugestões rápidas de acordo com a última pergunta feita pela Pólen.
+ */
+export function resolverSugestoesContextuais({
+  historico = [],
+  leadData = null,
+  campanhaAtiva = false,
+} = {}) {
+  const mensagensCliente = (Array.isArray(historico) ? historico : []).filter((m) => m?.autor === 'cliente');
+  if (mensagensCliente.length === 0) {
+    return campanhaAtiva ? SUGESTOES_POR_ETAPA.inicio : SUGESTOES_POR_ETAPA.inicio;
+  }
+
+  const mensagensIA = (Array.isArray(historico) ? historico : []).filter((m) => m?.autor === 'ia');
+  const ultimaIA = String(mensagensIA.at(-1)?.texto || '').toLowerCase();
+  const jaTemNomeValido = temNomeESobrenome(leadData?.nomeCompleto);
+
+  // 1. Pólen pediu renda familiar, FGTS ou objetivo (morar/investir)
+  if (/\b(renda|fgts|morar\s+ou\s+investir|somar\s+renda|faixa\s+de\s+renda|or[cç]amento)\b/i.test(ultimaIA)) {
+    return SUGESTOES_POR_ETAPA.pediuRendaFgts;
+  }
+
+  // 2. Pólen pediu nome completo ou sobrenome
+  if (
+    !jaTemNomeValido &&
+    /\b(nome\s+completo|seu\s+nome|sobrenome|como\s+posso\s+te\s+chamar|qual\s+[eé]\s+o\s+seu\s+nome)\b/i.test(ultimaIA)
+  ) {
+    return SUGESTOES_POR_ETAPA.pediuNome;
+  }
+
+  // 3. Fallback contextual
+  return campanhaAtiva ? SUGESTOES_POR_ETAPA.inicio : ACOES_POLEN;
+}
+
+function lerSessaoSalva() {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const bruto = sessionStorage.getItem(CHAVE_CHAT_SESSION);
+    if (!bruto) return null;
+    const obj = JSON.parse(bruto);
+    if (Array.isArray(obj?.historico) && obj.historico.length > 0) return obj;
+  } catch {
+    /* sessionStorage indisponível */
+  }
+  return null;
+}
+
 export default function SimuladorPolen({
   catalogoImoveis = [],
   nomeImobiliaria = '',
@@ -60,20 +129,65 @@ export default function SimuladorPolen({
   onAbrirCaptacao = null,
   className = '',
 }) {
+  const sessaoInicial = useMemo(() => lerSessaoSalva(), []);
+
   const [msg, setMsg] = useState('');
-  const [historico, setHistorico] = useState(() => historicoInicial(polenConfig));
+  const [historico, setHistorico] = useState(
+    () => sessaoInicial?.historico || historicoInicial(polenConfig),
+  );
+  const [aguardandoDebounce, setAguardandoDebounce] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [digitando, setDigitando] = useState(false);
   const [erro, setErro] = useState('');
-  const [gatilho, setGatilho] = useState(null);
-  const [ultimoRetorno, setUltimoRetorno] = useState(null);
+  const [gatilho, setGatilho] = useState(() => sessaoInicial?.gatilho || null);
+  const [ultimoRetorno, setUltimoRetorno] = useState(() => sessaoInicial?.ultimoRetorno || null);
   const [restantes, setRestantes] = useState(() => restantesDemo('polen'));
+  const [mostrarSugestoes, setMostrarSugestoes] = useState(() => {
+    try {
+      return typeof sessionStorage !== 'undefined'
+        ? sessionStorage.getItem(CHAVE_OCULTAR_SUGESTOES) !== '1'
+        : true;
+    } catch {
+      return true;
+    }
+  });
 
   const fimRef = useRef(null);
   const sessaoRef = useRef(0);
   const timersRef = useRef(new Set());
+  const debounceTimerRef = useRef(null);
+  const filaMensagensRef = useRef([]);
+  const historicoPreRajadaRef = useRef(null);
+  const historicoAtualRef = useRef(historico);
+  const ultimoRetornoRef = useRef(ultimoRetorno);
+
+  useEffect(() => {
+    historicoAtualRef.current = historico;
+  }, [historico]);
+
+  useEffect(() => {
+    ultimoRetornoRef.current = ultimoRetorno;
+  }, [ultimoRetorno]);
+
+  // Persiste a sessão ativa do chat contra qualquer re-render externo
+  useEffect(() => {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(
+          CHAVE_CHAT_SESSION,
+          JSON.stringify({ historico, gatilho, ultimoRetorno }),
+        );
+      }
+    } catch {
+      /* sessionStorage indisponível */
+    }
+  }, [historico, gatilho, ultimoRetorno]);
 
   const limparTimers = useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
     timersRef.current.forEach((id) => clearTimeout(id));
     timersRef.current.clear();
   }, []);
@@ -92,7 +206,30 @@ export default function SimuladorPolen({
   }), []);
 
   const campanhaAtiva = Boolean(polenConfig?.campanhaAtiva?.ativa);
-  const acoesRapidas = campanhaAtiva ? ACOES_POLEN_CAMPANHA : ACOES_POLEN;
+
+  const acoesRapidas = useMemo(
+    () =>
+      resolverSugestoesContextuais({
+        historico,
+        leadData: ultimoRetorno?.leadData || null,
+        campanhaAtiva,
+      }),
+    [historico, ultimoRetorno, campanhaAtiva],
+  );
+
+  const alternarSugestoes = useCallback(() => {
+    setMostrarSugestoes((prev) => {
+      const novo = !prev;
+      try {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.setItem(CHAVE_OCULTAR_SUGESTOES, novo ? '0' : '1');
+        }
+      } catch {
+        /* sessionStorage indisponível */
+      }
+      return novo;
+    });
+  }, []);
 
   const disponiveis = useMemo(
     () => filtrarCatalogoDisponivel(Array.isArray(catalogoImoveis) ? catalogoImoveis : []),
@@ -112,21 +249,28 @@ export default function SimuladorPolen({
 
   useEffect(() => {
     rolarParaFim();
-  }, [historico, digitando, enviando, erro, rolarParaFim]);
+  }, [historico, digitando, enviando, aguardandoDebounce, erro, rolarParaFim]);
 
   /**
-   * Entrega uma lista de balões com cadência humana ("digitando..." entre 1.5s e 3s).
+   * Entrega os balões após o fechamento da janela de 5s de debounce:
+   *   - 1º balão: "digitando..." por ~2.5s a 4.0s (descontando o tempo já gasto na chamada de IA);
+   *   - 2º+ balão: "digitando..." por ~2.0s a 3.5s.
    */
   const entregarBaloesEmCadencia = useCallback(
     async (textoCompleto, idSessao, inicioDigitacaoMs) => {
       const baloes = quebrarEmBaloesWhatsApp(textoCompleto);
       if (!baloes.length || sessaoRef.current !== idSessao) return;
 
-      const delays = calcularTypingDelaysMs(baloes, { minMs: 1500, maxMs: 3000, jitter: true });
+      const delays = calcularTypingDelaysMs(baloes, {
+        minPrimeiroMs: 2500,
+        maxPrimeiroMs: 4000,
+        minSeguinteMs: 2000,
+        maxSeguinteMs: 3500,
+        jitter: true,
+      });
 
-      // Garante tempo natural antes do 1º balão caso a API/0-tokens tenha respondido instantaneamente
       const decorridoDigitando = Date.now() - inicioDigitacaoMs;
-      const restantePrimeiro = Math.max(350, delays[0] - decorridoDigitando);
+      const restantePrimeiro = Math.max(400, delays[0] - decorridoDigitando);
       await aguardar(restantePrimeiro);
       if (sessaoRef.current !== idSessao) return;
 
@@ -142,15 +286,23 @@ export default function SimuladorPolen({
     [aguardar],
   );
 
-  const enviar = useCallback(
-    async (mensagemBruta) => {
-      const mensagem = String(mensagemBruta || '').trim();
-      if (!mensagem || enviando) return;
+  /**
+   * Dispara a chamada unificada à IA somente depois que passam 5000ms sem novas mensagens do cliente.
+   */
+  const processarRajadaAgrupada = useCallback(
+    async (idSessao) => {
+      const rajada = filaMensagensRef.current.splice(0);
+      const historicoBase = historicoPreRajadaRef.current || [];
+      historicoPreRajadaRef.current = null;
+      setAguardandoDebounce(false);
+
+      const mensagemAgrupada = rajada.join('\n').trim();
+      if (!mensagemAgrupada || sessaoRef.current !== idSessao) return;
 
       const imovelRef = disponiveis[0] || null;
       const resposta0Tokens = !campanhaAtiva && imovelRef
         ? obterRespostaRapida0Tokens({
-            mensagem,
+            mensagem: mensagemAgrupada,
             imovel: imovelRef,
             nomeImobiliaria: polenConfig?.imobiliaria?.nome || nomeImobiliaria,
             nomeCorretor,
@@ -165,49 +317,32 @@ export default function SimuladorPolen({
         return;
       }
 
-      const idSessao = sessaoRef.current + 1;
-      sessaoRef.current = idSessao;
-
-      setMsg('');
-      setErro('');
-      setGatilho(null);
-      const historicoAnterior = historico;
-      setHistorico((prev) => [...prev, { autor: 'cliente', texto: mensagem, hora: horaAgora() }]);
+      // Passaram-se os 5s sem novas mensagens: ativa "digitando..." imediatamente!
+      const inicioDigitacaoMs = Date.now();
       setEnviando(true);
-      setDigitando(false);
-
-      // Dispara em paralelo: (a) pausa de leitura ~1.2s antes de exibir "digitando..."
-      // e (b) chamada real à IA (ou resposta rápida 0 tokens) para não somar latência desnecessária.
-      let inicioDigitacaoMs = Date.now() + PAUSA_LEITURA_MS;
-      const promessaLeitura = aguardar(PAUSA_LEITURA_MS + Math.round((Math.random() - 0.5) * 200)).then(() => {
-        if (sessaoRef.current === idSessao) {
-          inicioDigitacaoMs = Date.now();
-          setDigitando(true);
-        }
-      });
+      setDigitando(true);
 
       try {
         if (resposta0Tokens) {
-          await promessaLeitura;
-          if (sessaoRef.current !== idSessao) return;
           await entregarBaloesEmCadencia(resposta0Tokens, idSessao, inicioDigitacaoMs);
           return;
         }
 
-        const [resultado] = await Promise.all([
-          cabecalhosIA().then((cabecalhos) =>
-            responderSofiaSimulacao({
-              mensagem,
-              historico: historicoAnterior,
-              catalogoImoveis,
-              nomeImobiliaria: polenConfig?.imobiliaria?.nome || nomeImobiliaria,
-              nomeCorretor,
-              polenConfig,
-              cabecalhos,
-            }),
-          ),
-          promessaLeitura,
-        ]);
+        const cabecalhos = await cabecalhosIA();
+        const leadPrevio = ultimoRetornoRef.current?.leadData
+          ? { leadData: ultimoRetornoRef.current.leadData }
+          : null;
+
+        const resultado = await responderSofiaSimulacao({
+          mensagem: mensagemAgrupada,
+          historico: historicoBase,
+          catalogoImoveis,
+          nomeImobiliaria: polenConfig?.imobiliaria?.nome || nomeImobiliaria,
+          nomeCorretor,
+          polenConfig,
+          leadExistente: leadPrevio,
+          cabecalhos,
+        });
 
         if (sessaoRef.current !== idSessao) return;
 
@@ -244,13 +379,10 @@ export default function SimuladorPolen({
       }
     },
     [
-      aguardar,
       campanhaAtiva,
       catalogoImoveis,
       disponiveis,
       entregarBaloesEmCadencia,
-      enviando,
-      historico,
       liberado,
       nomeCorretor,
       nomeImobiliaria,
@@ -258,16 +390,71 @@ export default function SimuladorPolen({
     ],
   );
 
+  /**
+   * Enfileira cada mensagem do cliente imediatamente na tela e (re)inicia o
+   * debounce humano de 5000ms para agrupar mensagens picadas.
+   */
+  const enviar = useCallback(
+    (mensagemBruta) => {
+      const mensagem = String(mensagemBruta || '').trim();
+      if (!mensagem || enviando) return;
+
+      if (!podeUsarDemo('polen', { liberado })) {
+        setRestantes(0);
+        setErro(
+          `Você usou as ${LIMITE_DEMO} mensagens gratuitas de demonstração da Pólen. Contrate o módulo de atendimento 24h para falar com ela sem limite.`,
+        );
+        return;
+      }
+
+      if (filaMensagensRef.current.length === 0) {
+        historicoPreRajadaRef.current = historicoAtualRef.current;
+      }
+      filaMensagensRef.current.push(mensagem);
+
+      setMsg('');
+      setErro('');
+      setGatilho(null);
+      setAguardandoDebounce(true);
+      setHistorico((prev) => [...prev, { autor: 'cliente', texto: mensagem, hora: horaAgora() }]);
+
+      // Cancela o timer anterior se o usuário mandou outra mensagem dentro dos 5s
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+
+      const idSessao = sessaoRef.current + 1;
+      sessaoRef.current = idSessao;
+
+      debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
+        processarRajadaAgrupada(idSessao);
+      }, DEBOUNCE_CLIENTE_POLEN_MS);
+    },
+    [enviando, liberado, processarRajadaAgrupada],
+  );
+
   const reiniciar = useCallback(() => {
     sessaoRef.current += 1;
     limparTimers();
+    filaMensagensRef.current = [];
+    historicoPreRajadaRef.current = null;
+    setAguardandoDebounce(false);
     setEnviando(false);
     setDigitando(false);
     setMsg('');
     setErro('');
     setGatilho(null);
     setUltimoRetorno(null);
-    setHistorico(historicoInicial(polenConfig));
+    const inicial = historicoInicial(polenConfig);
+    setHistorico(inicial);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem(CHAVE_CHAT_SESSION);
+      }
+    } catch {
+      /* sessionStorage indisponível */
+    }
   }, [limparTimers, polenConfig]);
 
   const mensagensFeitas = Math.min(Math.max(0, LIMITE_DEMO - restantes), LIMITE_DEMO);
@@ -296,25 +483,39 @@ export default function SimuladorPolen({
             }
             className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#020408] px-2 py-0.5 text-[10px] font-bold text-slate-100"
           >
-            <Building2 size={10} /> {disponiveis.length}/{totalCadastrado} disponível(is)
+            <Building2 size={10} /> {disponiveis.length}/{totalCadastrado}
           </span>
           {campanhaAtiva && (
             <span
               title={`Campanha ativa: ${polenConfig?.campanhaAtiva?.nome || 'Lista VIP'}`}
               className="inline-flex items-center gap-1 rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-black text-[#10b981]"
             >
-              <Rocket size={10} /> Lista VIP Ativa
+              <Rocket size={10} /> VIP
             </span>
           )}
         </div>
-        <button
-          type="button"
-          data-bloco-escuro="true"
-          onClick={reiniciar}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-[#020408] px-2 py-0.5 text-[10px] font-bold text-slate-100 transition hover:border-emerald-500 hover:text-emerald-400"
-        >
-          <RotateCcw size={10} /> Reiniciar
-        </button>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            data-bloco-escuro="true"
+            onClick={alternarSugestoes}
+            title={mostrarSugestoes ? 'Ocultar sugestões rápidas para gravação limpa' : 'Mostrar sugestões rápidas'}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-[#020408] px-2 py-0.5 text-[10px] font-bold text-slate-300 transition hover:border-emerald-500 hover:text-emerald-400"
+          >
+            {mostrarSugestoes ? <EyeOff size={10} /> : <Eye size={10} />}
+            <span>{mostrarSugestoes ? 'Ocultar dicas' : 'Dicas'}</span>
+          </button>
+
+          <button
+            type="button"
+            data-bloco-escuro="true"
+            onClick={reiniciar}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-[#020408] px-2 py-0.5 text-[10px] font-bold text-slate-100 transition hover:border-emerald-500 hover:text-emerald-400"
+          >
+            <RotateCcw size={10} /> Reiniciar
+          </button>
+        </div>
       </div>
 
       {/* Telemóvel */}
@@ -449,22 +650,28 @@ export default function SimuladorPolen({
           <div ref={fimRef} />
         </div>
 
-        {/* Perguntas rápidas (1 clique) */}
-        <div className="flex shrink-0 gap-1.5 overflow-x-auto border-t border-black/10 bg-[#ECE5DD] px-2 py-1.5">
-          {acoesRapidas.map((acao) => (
-            <button
-              key={acao.key}
-              type="button"
-              disabled={!podeFalar || enviando}
-              onClick={() => enviar(acao.pergunta)}
-              className="shrink-0 cursor-pointer whitespace-nowrap rounded-full border border-[#075E54]/40 bg-white px-2.5 py-1 text-[10px] font-bold text-[#075E54] transition hover:bg-[#DCF8C6] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {acao.rotulo}
-            </button>
-          ))}
-        </div>
+        {/* Pílulas de sugestão contextuais por turno (ocultáveis para gravações) */}
+        {mostrarSugestoes && (
+          <div className="flex shrink-0 gap-1.5 overflow-x-auto border-t border-black/10 bg-[#ECE5DD] px-2 py-1.5">
+            {acoesRapidas.map((acao) => (
+              <button
+                key={acao.key}
+                type="button"
+                disabled={!podeFalar || enviando}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  enviar(acao.pergunta);
+                }}
+                className="shrink-0 cursor-pointer whitespace-nowrap rounded-full border border-[#075E54]/40 bg-white px-2.5 py-1 text-[10px] font-bold text-[#075E54] transition hover:bg-[#DCF8C6] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {acao.rotulo}
+              </button>
+            ))}
+          </div>
+        )}
 
-        {/* Campo de digitação (div + onKeyDown com preventDefault/stopPropagation para não recarregar /admin?) */}
+        {/* Campo de digitação (permanece livre durante os 5s de debounce para agrupar mensagens picadas) */}
         <div
           role="group"
           aria-label="Enviar mensagem no simulador da Pólen"
@@ -485,7 +692,11 @@ export default function SimuladorPolen({
               }
             }}
             disabled={!podeFalar || enviando}
-            placeholder="Escreva como o cliente…"
+            placeholder={
+              aguardandoDebounce
+                ? 'Pode complementar a mensagem…'
+                : 'Escreva como o cliente…'
+            }
             aria-label="Mensagem para a Pólen"
             className="min-w-0 flex-1 rounded-full border border-black/10 bg-white px-3 py-2 text-[11px] text-slate-900 outline-none placeholder:text-slate-500 focus:border-[#075E54] disabled:opacity-60"
           />

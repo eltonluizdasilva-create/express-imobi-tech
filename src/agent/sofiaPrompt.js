@@ -321,6 +321,7 @@ Após sua mensagem natural ao cliente, pule uma linha e escreva NA ÚLTIMA LINHA
 [POLEN_META: {"leadData":{"nomeCompleto":null,"interesse":null,"objetivo":null,"rendaFamiliar":null,"possuiFgts":null,"bairro":null,"faixaValor":null},"shouldHandoff":false,"handoffReason":""}]
 Regras de preenchimento do JSON:
 - Preencha os campos de leadData somente com fatos já informados pelo cliente na conversa ou no histórico CRM (use null para o que ainda não foi dito).
+- TRAVA ESTRITA DE NOME COMPLETO: Só preencha "nomeCompleto" quando o cliente informar explicitamente NOME PRÓPRIO + SOBRENOME reais (ex.: "Carlos Eduardo Silva"). NUNCA preencha "nomeCompleto" com saudações ("bom dia"), pronomes/verbos ("eu queri", "quero saber"), termos de imóvel ("apartamento", "bahamas") ou apenas o primeiro nome sem sobrenome (nesses casos mantenha "nomeCompleto": null).
 - "objetivo": "morar" | "investir" | "locacao" | null.
 - "possuiFgts": true | false | null.
 - Marque "shouldHandoff": true quando concluir o Turno 3 da Campanha VIP, quando o lead da carteira geral já tiver nome completo + perfil qualificado, ou quando pedir corretor/visita/proposta.`
@@ -409,13 +410,6 @@ export function montarPromptSofia(opcoes = {}) {
 
 /* ─────────────────── Extração Estruturada + Handoff Summary ─────────────── */
 
-const STOPWORDS_NOME = new Set([
-  'oi', 'ola', 'olá', 'bom', 'boa', 'dia', 'tarde', 'noite', 'quero', 'gostaria',
-  'procuro', 'busco', 'apartamento', 'casa', 'terreno', 'lote', 'imovel', 'imóvel',
-  'lancamento', 'lançamento', 'realiza', 'bahamas', 'mcmv', 'morar', 'investir',
-  'sim', 'nao', 'não', 'tenho', 'renda', 'fgts', 'alugar', 'comprar', 'visita',
-]);
-
 function capitalizarNome(str) {
   const preposicoes = new Set(['da', 'de', 'do', 'das', 'dos', 'e']);
   return String(str || '')
@@ -430,31 +424,34 @@ function capitalizarNome(str) {
     .join(' ');
 }
 
+/**
+ * Extrai APENAS nome próprio + sobrenome reais validados por `temNomeESobrenome`.
+ * Jamais aceita saudações, verbos ("eu queri", "quero saber"), bairros ou 1º nome solto.
+ */
 function tentarExtrairNomeDeTexto(texto) {
   const limpo = String(texto || '').trim();
   if (!limpo) return null;
 
-  // Padrão explícito: "Meu nome é X", "Me chamo X", "Sou o/a X", "Aqui é o/a X"
+  // 1. Padrão explícito: "Meu nome é X", "Me chamo X", "Sou o/a X", "Aqui é o/a X"
   const explicito = limpo.match(
-    /(?:meu nome [eé]|me chamo|sou (?:o |a )?|aqui [eé] (?:o |a )?)\s*([\p{L}][\p{L}'-]+(?:\s+(?:da|de|do|das|dos|e|[\p{L}][\p{L}'-]+)){0,5})/iu,
+    /(?:meu nome [eé]|me chamo|sou (?:o |a )?|aqui [eé] (?:o |a )?)\s*([\p{L}][\p{L}'-]+(?:\s+(?:da|de|do|das|dos|e|[\p{L}][\p{L}'-]+)){1,5})/iu,
   );
   if (explicito?.[1]) {
-    const cand = explicito[1].replace(/\b(e\s+quero|e\s+procuro|e\s+busco|e\s+tenho|moro|trabalho).*$/i, '').trim();
-    const palavras = cand.split(/\s+/).filter(Boolean);
-    if (palavras.length >= 1 && palavras.every((w) => !STOPWORDS_NOME.has(w.toLowerCase()))) {
+    const cand = explicito[1]
+      .replace(/\b(e\s+quero|e\s+procuro|e\s+busco|e\s+tenho|quero|para\s+morar|para\s+investir|moro|trabalho|renda).*$/i, '')
+      .trim();
+    if (temNomeESobrenome(cand)) {
       return capitalizarNome(cand);
     }
   }
 
-  // Mensagem curta contendo apenas um nome (1 a 5 palavras alfabéticas, sem verbos/termos imobiliários)
-  if (limpo.length <= 60 && /^[\p{L}\s.'-]+$/u.test(limpo)) {
-    const palavras = limpo.replace(/\./g, '').trim().split(/\s+/).filter(Boolean);
-    if (
-      palavras.length >= 2 &&
-      palavras.length <= 5 &&
-      palavras.every((w) => w.length >= 2 && !STOPWORDS_NOME.has(w.toLowerCase()))
-    ) {
-      return capitalizarNome(palavras.join(' '));
+  // 2. Resposta direta contendo exclusivamente Nome + Sobrenome (ex.: "Carlos Eduardo Silva")
+  // Pode vir em uma linha isolada dentro de mensagens agrupadas pelo debounce de 5s
+  const linhas = limpo.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const linha of linhas) {
+    const semPontoFinal = linha.replace(/[.!]+$/g, '').trim();
+    if (semPontoFinal.length >= 5 && semPontoFinal.length <= 70 && temNomeESobrenome(semPontoFinal)) {
+      return capitalizarNome(semPontoFinal);
     }
   }
 
@@ -464,8 +461,12 @@ function tentarExtrairNomeDeTexto(texto) {
 /**
  * Consolida os dados estruturados do lead combinando:
  *   1. `leadExistente` salvo no Firestore (`leads_imobi`),
- *   2. heurística determinística sobre as mensagens do usuário,
- *   3. `polenMeta.leadData` extraído da resposta estruturada da IA.
+ *   2. heurística estrita sobre as mensagens do usuário,
+ *   3. `polenMeta.leadData` extraído da resposta estruturada da IA (também validado!).
+ *
+ * REGRA CRÍTICA: `nomeCompleto` só é preenchido quando passa em `temNomeESobrenome`
+ * (nome próprio + sobrenome real). Qualquer falso positivo ("eu queri", "bom dia",
+ * "quero saber", "apartamento", "bahamas" ou nome único) vira `null`.
  */
 export function extrairDadosLeadConversa({
   mensagens = [],
@@ -487,42 +488,22 @@ export function extrairDadosLeadConversa({
 
   const textoCompleto = textosUsuario.join(' \n ');
 
-  // 1. Nome completo
+  // 1. Nome completo (SOMENTE nome + sobrenome validados por `temNomeESobrenome`)
   let nomeHeuristico = null;
-  let primeiroNomeIsolado = null;
   for (const t of textosUsuario) {
     const achado = tentarExtrairNomeDeTexto(t);
-    if (achado) {
-      if (temNomeESobrenome(achado)) {
-        nomeHeuristico = achado;
-      } else if (!primeiroNomeIsolado) {
-        primeiroNomeIsolado = achado;
-      }
-    }
-    // Caso cliente tenha mandado primeiro nome antes e depois só o sobrenome (1-3 palavras)
-    if (!nomeHeuristico && primeiroNomeIsolado && /^[\p{L}\s'-]{2,35}$/u.test(t)) {
-      const partes = t.trim().split(/\s+/);
-      if (
-        partes.length >= 1 &&
-        partes.length <= 3 &&
-        partes[0].toLowerCase() !== primeiroNomeIsolado.toLowerCase() &&
-        partes.every((w) => !STOPWORDS_NOME.has(w.toLowerCase()))
-      ) {
-        nomeHeuristico = capitalizarNome(`${primeiroNomeIsolado} ${t.trim()}`);
-      }
+    if (achado && temNomeESobrenome(achado)) {
+      nomeHeuristico = achado;
     }
   }
 
   const nomePrevio = prevLd.nomeCompleto || leadExistente?.nomeCompleto || leadExistente?.nome || null;
-  const nomeMeta = metaLd.nomeCompleto ? capitalizarNome(metaLd.nomeCompleto) : null;
+  const nomeMetaCandidato = metaLd.nomeCompleto ? capitalizarNome(metaLd.nomeCompleto) : null;
+
   const nomeCompleto =
-    (temNomeESobrenome(nomeMeta) ? nomeMeta : null) ||
+    (temNomeESobrenome(nomeMetaCandidato) ? nomeMetaCandidato : null) ||
     (temNomeESobrenome(nomeHeuristico) ? nomeHeuristico : null) ||
-    (temNomeESobrenome(nomePrevio) ? nomePrevio : null) ||
-    nomeMeta ||
-    nomeHeuristico ||
-    primeiroNomeIsolado ||
-    (nomePrevio && !/^lead\s|^visitante|^cliente/i.test(String(nomePrevio)) ? nomePrevio : null) ||
+    (temNomeESobrenome(nomePrevio) ? capitalizarNome(nomePrevio) : null) ||
     null;
 
   // 2. Interesse (Campanha Realiza vs Carteira Geral)
@@ -697,22 +678,34 @@ export function quebrarEmBaloesWhatsApp(textoCompleto) {
   return partes.length ? partes : [limpo];
 }
 
+export const DEBOUNCE_CLIENTE_POLEN_MS = 5000;
+
 /**
- * Calcula tempos humanos de digitação ("composing / digitando...") proporcionais
- * ao tamanho de cada balão, respeitando os limites `[minMs, maxMs]` com leve
- * variação natural.
+ * Calcula tempos humanos de digitação ("composing / digitando..."):
+ *   - 1º balão: ~2500ms a 4000ms (após os 5000ms de debounce de leitura);
+ *   - 2º+ balão: ~2000ms a 3500ms proporcionais ao tamanho do trecho.
  */
 export function calcularTypingDelaysMs(
   baloes = [],
-  { minMs = 1500, maxMs = 3500, jitter = true, randomFn = Math.random } = {},
+  {
+    minPrimeiroMs = 2500,
+    maxPrimeiroMs = 4000,
+    minSeguinteMs = 2000,
+    maxSeguinteMs = 3500,
+    minMs,
+    maxMs,
+    jitter = true,
+    randomFn = Math.random,
+  } = {},
 ) {
   const lista = Array.isArray(baloes) ? baloes : [];
-  const teto = Math.max(minMs, maxMs);
-  return lista.map((trecho) => {
+  return lista.map((trecho, idx) => {
+    const piso = Number.isFinite(minMs) ? minMs : (idx === 0 ? minPrimeiroMs : minSeguinteMs);
+    const teto = Math.max(piso, Number.isFinite(maxMs) ? maxMs : (idx === 0 ? maxPrimeiroMs : maxSeguinteMs));
     const chars = String(trecho ?? '').trim().length;
-    const base = minMs + Math.min(teto - minMs, Math.round(chars * 14));
+    const base = piso + Math.min(teto - piso, Math.round(chars * 14));
     const variacao = jitter ? Math.round((randomFn() - 0.5) * 320) : 0;
-    return Math.min(teto, Math.max(minMs, base + variacao));
+    return Math.min(teto, Math.max(piso, base + variacao));
   });
 }
 

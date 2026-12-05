@@ -165,6 +165,7 @@ export function AuthProvider({ children }) {
   const [erroLogin, setErroLogin] = useState('');
   const cadastroEmAndamento = useRef(null);
   const ultimoPerfilResolvidoRef = useRef(null);
+  const uidSessaoAtivaRef = useRef(null);
 
   const cadastrarConta = useCallback(async ({ email, senha, oficina, usuario }) => {
     let concluirCadastro;
@@ -231,6 +232,7 @@ export function AuthProvider({ children }) {
       }
 
       if (!user) {
+        uidSessaoAtivaRef.current = null;
         ultimoPerfilResolvidoRef.current = null;
         setLogado(false);
         setCurrentUser(null);
@@ -262,7 +264,12 @@ export function AuthProvider({ children }) {
           return;
         }
 
-        setCarregandoAuth(true);
+        // Evita desmontar o painel (/admin -> TelaCarregamento -> reset de abaAtiva)
+        // quando o Firebase reemite o mesmo usuário já autenticado (ex.: refresh de ID token).
+        const jaAutenticadoMesmoUid = uidSessaoAtivaRef.current === user.uid;
+        if (!jaAutenticadoMesmoUid) {
+          setCarregandoAuth(true);
+        }
         setCurrentUser(user);
         setCurrentUserId(user.uid);
 
@@ -318,6 +325,7 @@ export function AuthProvider({ children }) {
           aplicarDadosOrganizacao(targetOficinaId, ofiConsolidada);
         }
 
+        uidSessaoAtivaRef.current = user.uid;
         setLogado(true);
 
         // Listener em tempo real (somente leitura) do documento da organização

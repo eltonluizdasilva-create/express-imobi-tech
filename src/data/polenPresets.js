@@ -172,17 +172,102 @@ export function normalizarPolenConfig(bruto = {}, dadosImobiliariaFallback = {})
   };
 }
 
-/** Verifica se o lead informou nome + sobrenome reais (mínimo 2 palavras válidas). */
-export function temNomeESobrenome(nomeCompleto) {
-  const limpo = String(nomeCompleto ?? '')
-    .replace(/[^\p{L}\s'-]/gu, ' ')
-    .replace(/\s+/g, ' ')
+const CONECTORES_NOME = new Set(['da', 'de', 'do', 'das', 'dos', 'e']);
+
+const PALAVRAS_BLOQUEADAS_NOME = new Set([
+  // Saudações, confirmações e interjeições
+  'oi', 'ola', 'opa', 'epa', 'alo', 'bom', 'boa', 'dia', 'tarde', 'noite',
+  'madrugada', 'tudo', 'bem', 'joia', 'beleza', 'blz', 'ok', 'sim', 'nao',
+  'claro', 'certo', 'perfeito', 'otimo', 'obrigado', 'obrigada', 'valeu',
+  'agradeco', 'por', 'favor', 'pfv', ' gentileza',
+  // Pronomes, artigos, advérbios e preposições comuns em frases
+  'eu', 'tu', 'ele', 'ela', 'nos', 'vos', 'eles', 'elas', 'voce', 'voces',
+  'vc', 'vcs', 'meu', 'minha', 'meus', 'minhas', 'me', 'te', 'se', 'lhe',
+  'um', 'uma', 'uns', 'umas', 'isso', 'isto', 'esse', 'essa', 'este', 'esta',
+  'aquele', 'aquela', 'quem', 'qual', 'quais', 'como', 'onde', 'quando',
+  'quanto', 'quanta', 'porque', 'pra', 'pro', 'para', 'com', 'sem', 'mais',
+  'menos', 'muito', 'muita', 'pouco', 'nada', 'algo', 'alguem', 'aqui', 'ali',
+  'la', 'ja', 'ainda', 'tambem', 'tbm', 'so', 'apenas', 'sobre', 'perto',
+  'proximo', 'ate', 'entre', 'hoje', 'agora', 'amanha', 'ontem',
+  // Verbos frequentes e flexões curtas
+  'ser', 'estar', 'sou', 'estou', 'falo', 'chamo', 'tenho', 'tem', 'ter',
+  'quero', 'queri', 'queria', 'quer', 'posso', 'pode', 'poderia', 'vou', 'vai',
+  'ir', 'ver', 'vi', 'saber', 'sei', 'fazer', 'fez', 'dar', 'deu', 'moro',
+  'mora', 'trabalho', 'trabalha', 'ganho', 'ganha',
+  // Termos imobiliários, financeiros e da campanha
+  'imovel', 'imoveis', 'apartamento', 'apartamentos', 'apto', 'apt', 'ape',
+  'casa', 'casas', 'sobrado', 'terreno', 'terrenos', 'lote', 'lotes', 'quadra',
+  'condominio', 'fechado', 'chacara', 'fazenda', 'sitio', 'rural', 'urbano',
+  'kitnet', 'studio', 'cobertura', 'sala', 'loja', 'galpao', 'comercial',
+  'residencial', 'planta', 'tabela', 'lancamento', 'pre', 'breve', 'lista',
+  'vip', 'prioridade', 'vaga', 'unidade', 'unidades', 'quarto', 'quartos',
+  'suite', 'garagem', 'bairro', 'centro', 'cidade', 'regiao', 'rua', 'avenida',
+  'araguari', 'uberlandia', 'bahamas', 'supermercado', 'realiza', 'construtora',
+  'hubner', 'polen', 'sofia', 'corretor', 'corretora', 'imobiliaria', 'equipe',
+  'plantao', 'visita', 'agendar', 'proposta', 'compra', 'comprar', 'venda',
+  'vender', 'locacao', 'aluguel', 'alugar', 'morar', 'moradia', 'investir',
+  'investimento', 'valor', 'valores', 'preco', 'precos', 'condicao', 'condicoes',
+  'parcela', 'parcelas', 'entrada', 'juros', 'taxa', 'financiamento', 'financiar',
+  'simulacao', 'simular', 'mcmv', 'minha', 'vida', 'caixa', 'economica',
+  'subsidio', 'fgts', 'renda', 'familiar', 'bruta', 'salario', 'mil', 'reais',
+  'anuncio', 'instagram', 'facebook', 'google', 'site', 'link', 'whatsapp',
+  'zap', 'audio', 'mensagem', 'lead', 'cliente', 'visitante', 'teste', 'usuario',
+]);
+
+const RADICAIS_VERBOS_OU_TERMOS_BLOQUEADOS = /^(quer|gost|procur|busc|precis|saber|conhec|compr|alug|financ|simul|visit|inform|orcament|parcel|apartament|imove|terren|condomin|lancament|anunci|atendiment|corretor)/i;
+
+function semAcentoMinusculo(str) {
+  return String(str ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
     .trim();
-  if (!limpo) return false;
-  const partes = limpo.split(' ').filter((p) => p.length >= 2);
-  if (partes.length < 2) return false;
-  // Evita placeholders genéricos do WhatsApp/CRM
-  const juntado = limpo.toLowerCase();
-  if (/^(lead|cliente|visitante|sem nome|teste|usuario|usuário)\b/.test(juntado)) return false;
+}
+
+/**
+ * Verifica com rigor se `nomeCompleto` contém explicitamente um nome próprio +
+ * sobrenome reais (mínimo 2 substantivos válidos, bloqueando saudações, verbos,
+ * erros de digitação como "eu queri" e termos imobiliários).
+ */
+export function temNomeESobrenome(nomeCompleto) {
+  const bruto = String(nomeCompleto ?? '').trim();
+  if (!bruto || bruto.length < 5 || bruto.length > 90) return false;
+  // Rejeita dígitos, pontuação de frase (?, !, :, /, @, $) ou emojis
+  if (/[\d?!:;/@$%*+=<>[\]{}|\\]/.test(bruto)) return false;
+  if (!/^[\p{L}\s.'-]+$/u.test(bruto)) return false;
+
+  const tokens = bruto
+    .replace(/\./g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+
+  if (tokens.length < 2 || tokens.length > 6) return false;
+
+  const substantivos = [];
+  for (const tk of tokens) {
+    const norm = semAcentoMinusculo(tk).replace(/^['-]+|['-]+$/g, '');
+    if (!norm) return false;
+
+    if (CONECTORES_NOME.has(norm)) {
+      continue;
+    }
+
+    if (norm.length < 2) return false;
+    if (PALAVRAS_BLOQUEADAS_NOME.has(norm)) return false;
+    if (RADICAIS_VERBOS_OU_TERMOS_BLOQUEADOS.test(norm)) return false;
+
+    substantivos.push(norm);
+  }
+
+  // Exige pelo menos 2 nomes próprios reais (nome + sobrenome) e pelo menos um com >= 3 letras
+  if (substantivos.length < 2) return false;
+  if (!substantivos.some((s) => s.length >= 3)) return false;
+  // Evita palavra repetida tipo "Oi Oi" / "Teste Teste"
+  if (new Set(substantivos).size < 2) return false;
+
   return true;
 }
+
+export { temNomeESobrenome as ehNomeCompletoValido };

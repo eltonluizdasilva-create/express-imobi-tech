@@ -61,11 +61,26 @@ export default function SofiaWhatsAppTab({
   const oficinaEfetivaId = oficinaIdProp || dadosOficina?.id || dadosOficina?.oficinaId || dadosOficina?.uid || '';
 
   const [cenarioAtivo, setCenarioAtivo] = useState('madrugada');
-  const [visaoAtiva, setVisaoAtiva] = useState(
-    abaInicial === 'secretaria' || abaInicial === 'whatsapp_hub' || abaInicial === 'configuracao'
-      ? abaInicial
-      : 'simulador',
-  );
+  const [visaoAtiva, setVisaoAtiva] = useState(() => {
+    if (abaInicial === 'secretaria' || abaInicial === 'whatsapp_hub' || abaInicial === 'configuracao' || abaInicial === 'conexao') {
+      return abaInicial;
+    }
+    try {
+      const salva = sessionStorage.getItem('expressimobi:polenVisaoAtiva');
+      if (salva === 'configuracao' || salva === 'simulador' || salva === 'conexao') return salva;
+    } catch {
+      /* sessionStorage indisponível */
+    }
+    return 'simulador';
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('expressimobi:polenVisaoAtiva', visaoAtiva);
+    } catch {
+      /* sessionStorage indisponível */
+    }
+  }, [visaoAtiva]);
 
   // Estado da Arquitetura Híbrida (`polenConfig`)
   const [polenConfig, setPolenConfig] = useState(() =>
