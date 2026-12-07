@@ -21,12 +21,15 @@ ok('CSS escurece o degradê no tema claro', /\.tema-claro \.logo-accent\s*\{[\s\
 ok('logo escala pequeno/grande', logo.includes("tamanho === 'sm'") && logo.includes("tamanho === 'lg'"));
 
 /* --------------------- hub flutuante unificado (sofia • zara • tom) ------- */
-ok('hub recolhido fica acima da barra inferior mobile/pilares',
-   flutuantes.includes('bottom-20 right-4') && flutuantes.includes('md:bottom-6 md:right-6'));
-ok('hub abre recolhido: só o círculo, sem rótulo fixo na tela',
-   flutuantes.includes('h-14 w-14') && !flutuantes.includes('Assistentes de IA • Suporte & Operação'));
-ok('rótulo do botão destaca Sofia • Zara • Tom',
-   flutuantes.includes('Sofia • Zara • Tom'));
+const fab = readFileSync(new URL('../src/components/admin/AcaoRapidaFab.jsx', import.meta.url), 'utf8');
+const topbar = readFileSync(new URL('../src/components/admin/TopbarAdmin.jsx', import.meta.url), 'utf8');
+
+ok('só o "+" de ações rápidas fica flutuante no canto inferior direito',
+   fab.includes('bottom-20 right-4') && fab.includes('md:bottom-6 md:right-6')
+   && !flutuantes.includes('fixed bottom-20'));
+ok('hub das assistentes é controlado pela topbar, sem botão próprio',
+   flutuantes.includes('aberto = false') && flutuantes.includes('onFechar = null')
+   && topbar.includes('onAbrirSuporte') && topbar.includes('Suporte com a Sofia'));
 ok('possui as 3 personas configuradas',
    flutuantes.includes("id: 'sofia'") && flutuantes.includes("id: 'zara'") && flutuantes.includes("id: 'tom'"));
 ok('sofia tem foco em suporte e guia da plataforma',
@@ -46,7 +49,6 @@ ok('conteúdo não fica embaixo dos botões',
 
 /* --------------------- menu lateral mobile (drawer) --------------------- */
 const sidebar = readFileSync(new URL('../src/components/admin/SidebarAdmin.jsx', import.meta.url), 'utf8');
-const topbar = readFileSync(new URL('../src/components/admin/TopbarAdmin.jsx', import.meta.url), 'utf8');
 const mapa = readFileSync(new URL('../src/components/admin/MapaInteligenciaImobiliaria.jsx', import.meta.url), 'utf8');
 
 ok('hambúrguer da topbar controla o drawer lateral',

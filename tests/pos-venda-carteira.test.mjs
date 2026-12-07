@@ -109,7 +109,9 @@ test('SidebarAdmin: inclui pos_venda com ícone KeyRound no pilar PLUS', () => {
   const fonte = readFileSync(new URL('../src/components/admin/SidebarAdmin.jsx', import.meta.url), 'utf8');
   assert.match(fonte, /KeyRound/);
   assert.match(fonte, /id:\s*'pos_venda'/);
-  assert.match(fonte, /label:\s*'Pós-Venda, Chaves & Carteira'/);
+  // Reestruturação da navegação: o item encurtou o rótulo para caber no
+  // agrupamento "Escala & Gestão IA" do Modo Completo.
+  assert.match(fonte, /label:\s*'Pós-Venda &amp; Carteira'|label:\s*'Pós-Venda & Carteira'/);
 });
 
 test('AdminNovo: mapeia pos_venda no trilho PLUS, pilar ativo e labels', () => {

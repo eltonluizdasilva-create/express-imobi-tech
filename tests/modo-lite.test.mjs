@@ -101,7 +101,7 @@ test('5. Inspeção de código: AdminNovo conecta estado, faixa informativa e Co
   // Faixa informativa discreta no topo do conteúdo
   assert.ok(
     adminFonte.includes('Modo Lite ativo') &&
-    adminFonte.includes('exibindo apenas módulos Grátis e PRO. Alterne para Completo para acessar PLUS e IA.') &&
+    adminFonte.includes('rotina essencial com Pólen, Imóveis e CRM. Alterne para Completo para ferramentas avançadas.') &&
     adminFonte.includes('Ativar Completo'),
     'AdminNovo deve exibir a faixa informativa com texto e botão "Ativar Completo"',
   );

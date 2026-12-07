@@ -1040,7 +1040,7 @@ export default function CaptacaoNicho({ dadosOficina, setAbaAtiva, onAbrirPresta
           </div>
           {onAbrirPrestacao ? (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-500/30 bg-teal-500/5 px-3 py-2">
-              <p className="text-[10px] leading-snug text-teal-200/80">
+              <p className="text-[10px] leading-snug text-slate-200">
                 Prestação de contas ao proprietário: use a captação salva como base do relatório.
               </p>
               <div className="flex flex-wrap items-center gap-2">

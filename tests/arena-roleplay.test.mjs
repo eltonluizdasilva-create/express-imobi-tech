@@ -155,10 +155,12 @@ test('modulosMap: guia_campo_bonus está mapeado para componente GuiaCampoGratis
   assert.match(fonte, /guia_campo_bonus:\s*GuiaCampoGratis/);
 });
 
-test('SidebarAdmin: inclui guia_campo_bonus como Arena & Treinamento no pilar Grátis', () => {
+test('SidebarAdmin: Arena & Treinamento sai da vitrine com a rota preservada', () => {
   const fonte = readFileSync(new URL('../src/components/admin/SidebarAdmin.jsx', import.meta.url), 'utf8');
-  assert.match(fonte, /id:\s*'guia_campo_bonus'/);
-  assert.match(fonte, /label:\s*'Arena & Treinamento'/);
+  // Reestruturação da navegação: a Arena não é mais item de vitrine — entra na
+  // lista de standby do Modo Completo, com a rota mantida no mapa de módulos.
+  assert.doesNotMatch(fonte, /id:\s*'guia_campo_bonus'/);
+  assert.match(fonte, /guia_campo_bonus/);
 });
 
 test('AdminNovo: preserva os 10 botões do bloco essencial e mapeia guia_campo_bonus', () => {

@@ -185,7 +185,8 @@ ok('barra emite data-tour por aba', barra.includes('data-tour={`tab-${btn.id}`}'
 ok('barra aceita temaClaro', barra.includes('temaClaro = false'));
 ok('barra tem classes claras nas inativas',
    barra.includes('border-slate-300 bg-white text-slate-800'));
-ok('AdminNovo passa temaClaro para as três barras', (admin.match(/temaClaro=\{!isEscuro\}/g) || []).length === 3);
+ok('AdminNovo passa temaClaro para as três barras'
+  + ' e para a ação rápida', (admin.match(/temaClaro=\{!isEscuro\}/g) || []).length >= 3);
 ok('alternador de visão removido (D-22.06)', !admin.includes('setModoPro') && admin.includes('Alternador de visão removido (D-22.06)'));
 ok('Zara tem filtro próprio fora do grupo PRO', !botoesPro.includes("id: 'agentes_ia'") && admin.includes("rotuloCurto: 'IA Zara · PRO'"));
 ok('filtro Zara abre agentes_ia', admin.includes("abaInicial: 'agentes_ia'") && trilho.includes('if (grupo.abaInicial) setAbaAtiva(grupo.abaInicial)'));

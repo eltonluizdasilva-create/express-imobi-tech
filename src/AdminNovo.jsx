@@ -56,6 +56,7 @@ import { TelaTrialExpirou, TelaBloqueado, TelaLogin } from './components/admin/T
 import ModuloBloqueado from './components/admin/ModuloBloqueado';
 import TrilhoModulos from './components/admin/TrilhoModulos';
 import SidebarAdmin from './components/admin/SidebarAdmin';
+import TimeIAAbas from './components/admin/TimeIAAbas';
 import TopbarAdmin from './components/admin/TopbarAdmin';
 import ModalAjudaAba from './components/admin/ModalAjudaAba';
 import ReunioesAtasIA from './components/abas/ReunioesAtasIA';
@@ -66,6 +67,9 @@ import { corDaAba, textoSobreCor, comAlpha } from './lib/coresAbas';
 import ModaisExtras from './components/admin/ModaisExtras';
 import QuickActions from './components/QuickActions';
 import FloatingButtons from './components/FloatingButtons';
+import AcaoRapidaFab from './components/admin/AcaoRapidaFab';
+import { lerPerfilAtuacaoInicial } from './lib/perfilAtuacao';
+import { obterNomeAssistente } from './data/polenPresets';
 
 // Abas secundárias pesadas carregadas sob demanda (React.lazy) para inicialização rápida no celular
 const SofiaWhatsAppTab = lazy(() => import('./components/admin/SofiaWhatsAppTab'));
@@ -186,6 +190,12 @@ const MODULOS_PRO_PLG = new Set([
 
 // Rotas da IA Pólen blindadas contra redirecionamentos passivos de efeitos secundários
 const ABAS_IA_POLEN = new Set(['sofia_whatsapp', 'whatsapp_hub', 'secretaria']);
+
+// D-23.40 — Time IA: as três assistentes (Pólen · Zara · Tom) vivem num único
+// bloco destacado no topo da área de conteúdo. O bloco só TROCA de aba
+// (`setAbaAtiva`); nenhuma tela é duplicada e todas as rotas continuam válidas.
+const ROTAS_TIME_IA = ['sofia_whatsapp', 'whatsapp_hub', 'secretaria', 'agentes_ia', 'brain'];
+const ROTA_TIME_IA_ATIVA = { whatsapp_hub: 'sofia_whatsapp', secretaria: 'sofia_whatsapp' };
 
 // Simulador de plano do master (topo do /admin): a escolha sobrevive ao reload.
 const CHAVE_SIMULACAO_PLANO = 'simulacaoPlanoAdmin';
@@ -529,6 +539,16 @@ export default function Admin() {
   const [erroImovel, setErroImovel] = useState('');
   const [sucessoImovel, setSucessoImovel] = useState('');
 
+  // ─── Perfil de atuação (corretor autônomo x imobiliária) ───────────────────
+  // Fonte: tenant (`oficinas/{id}.perfilAtuacao`) → usuário → localStorage.
+  // Define o que a navegação mostra (equipe, roleta, plano) e o tom do onboarding.
+  const [perfilAtuacao, setPerfilAtuacao] = useState(() => lerPerfilAtuacaoInicial(null, null));
+
+  useEffect(() => {
+    const doTenant = lerPerfilAtuacaoInicial(dadosImobiliaria, perfilUsuario);
+    if (doTenant) setPerfilAtuacao((atual) => atual || doTenant);
+  }, [dadosImobiliaria, perfilUsuario]);
+
   useEffect(() => {
     if (modalNovoImovel) setErroImovel('');
   }, [modalNovoImovel]);
@@ -538,6 +558,13 @@ export default function Admin() {
   const [modalNovaVisita, setModalNovaVisita] = useState(false);
   const [sidebarAbertaMobile, setSidebarAbertaMobile] = useState(false);
   const [modalAjudaAberto, setModalAjudaAberto] = useState(false);
+  // Hub das assistentes (Sofia • Zara • Tom): agora é aberto pelo '?' da topbar,
+  // não por um botão flutuante — o canto inferior direito é só do '+' de ações rápidas.
+  const [hubAssistentesAberto, setHubAssistentesAberto] = useState(false);
+  // Na aba da Secretária IA o hub não é renderizado: fecha para não reabrir sozinho.
+  useEffect(() => {
+    if (abaAtiva === 'sofia_whatsapp') setHubAssistentesAberto(false);
+  }, [abaAtiva]);
   const [sidebarRecuada, setSidebarRecuada] = useState(() => {
     try {
       const salvo = localStorage.getItem('sidebar_recuada');
@@ -615,6 +642,25 @@ export default function Admin() {
       }));
     }
   }, [imobiliariaId, dadosNegocioGlobal.imobiliariaId]);
+
+  // Nome white-label da secretária IA configurado no tenant (padrão: Pólen).
+  const nomeSecretaria = useMemo(
+    () => obterNomeAssistente(dadosImobiliaria?.polenConfig),
+    [dadosImobiliaria],
+  );
+
+  // Handoffs da secretária que ainda esperam atendimento humano: leads que ela
+  // criou no WhatsApp e continuam parados em "Novo Lead". Alimenta o selo da
+  // aba Visão Geral (antes o número era fixo na tela).
+  const alertasHandoffPendentes = useMemo(
+    () =>
+      (Array.isArray(listaLeads) ? listaLeads : []).filter(
+        (lead) =>
+          /p[oó]len|secret[aá]ria|whatsapp ia/i.test(String(lead?.origem || '')) &&
+          String(lead?.estagio || 'Novo Lead') === 'Novo Lead',
+      ).length,
+    [listaLeads],
+  );
 
   const isTrial = useMemo(() => {
     if (papelEfetivo === 'master') return false;
@@ -1511,6 +1557,10 @@ export default function Admin() {
         temaClaro={!isEscuro}
         ehGestor={ehGestorUI}
         modoLite={modoLite}
+        ehMasterReal={ehMasterPlataforma}
+        perfilAtuacao={perfilAtuacao}
+        nomeAssistente={nomeSecretaria}
+        alertasHandoffCount={alertasHandoffPendentes}
       />
 
       {/* ─── 2. ÁREA PRINCIPAL COM TOPO FINO EM 1 LINHA ─── */}
@@ -1532,6 +1582,7 @@ export default function Admin() {
           onToggleRecuada={toggleSidebarRecuada}
           setSidebarAbertaMobile={setSidebarAbertaMobile}
           onAbrirAjuda={() => setModalAjudaAberto(true)}
+          onAbrirSuporte={() => setHubAssistentesAberto(true)}
           modoLite={modoLite}
           toggleModoLite={toggleModoLite}
         />
@@ -1596,7 +1647,7 @@ export default function Admin() {
                   ℹ
                 </span>
                 <p className="leading-snug text-xs">
-                  <strong className="font-extrabold">Modo Lite ativo</strong> — exibindo apenas módulos Grátis e PRO. Alterne para Completo para acessar PLUS e IA.
+                  <strong className="font-extrabold">Modo Lite ativo</strong> — rotina essencial com Pólen, Imóveis e CRM. Alterne para Completo para ferramentas avançadas.
                 </p>
               </div>
               <button
@@ -1607,6 +1658,25 @@ export default function Admin() {
                 Ativar Completo
               </button>
             </div>
+          )}
+
+          {/* ─── TIME IA: PÓLEN · ZARA · TOM NUM SÓ BLOCO ──────────────────────
+              Só troca de aba (`setAbaAtiva`) — as três telas continuam sendo as
+              mesmas de sempre. Rótulo curto na 1.ª linha, função na etiqueta e
+              descrição inteira (sem truncate/line-clamp). */}
+          {ROTAS_TIME_IA.includes(abaAtiva) && (
+            <TimeIAAbas
+              abaAtiva={ROTA_TIME_IA_ATIVA[abaAtiva] || abaAtiva}
+              temaClaro={!isEscuro}
+              nomePolen={nomeSecretaria}
+              bloqueios={{
+                sofia_whatsapp: !sofiaLiberada,
+                agentes_ia: bloqueioProAtivo,
+                brain: bloqueioPlusAtivo && !brainLiberado,
+              }}
+              onSelecionar={setAbaAtiva}
+              onBloqueado={() => setAbaAtiva('meuplano')}
+            />
           )}
 
           <Suspense
@@ -1623,8 +1693,18 @@ export default function Admin() {
         {abaAtiva === 'dashboard_imobi' && (
           <div className="space-y-6">
             <OnboardingPrimeiroUso
+              modoSequencial4Passos
+              temaClaro={!isEscuro}
               config={configParaOnboarding(config, dadosImobiliaria)}
+              dadosImobiliaria={dadosImobiliaria}
               imoveis={listaImoveis}
+              leads={listaLeads}
+              oficinaId={imobiliariaId}
+              uid={currentUserId}
+              perfilAtuacao={perfilAtuacao}
+              onMudarPerfilAtuacao={setPerfilAtuacao}
+              imovelRecemSalvo={Boolean(sucessoImovel)}
+              onConsumirImovelRecemSalvo={() => setSucessoImovel('')}
               onIrPara={setAbaAtiva}
               onNovoImovel={() => setModalNovoImovel(true)}
             />
@@ -2026,19 +2106,36 @@ export default function Admin() {
         onFecharManual={() => setTourManual(false)}
       />
 
+      {/* Ação rápida "+" (novo imóvel / novo lead / nova avaliação) */}
       <SafeBoundary>
-        <FloatingButtons
-          t={t}
-          abaAtiva={abaAtiva}
-          infoAbaAtiva={infoAbaAtiva}
-          moduloLiberado={moduloLiberado}
-          lidarModuloBloqueado={lidarModuloBloqueado}
-          setAbaAtiva={setAbaAtiva}
-          setModalTarefaAberto={quickActions.setModalTarefaAberto}
-          setModalFinanceiroAberto={quickActions.setModalFinanceiroAberto}
-          setModalClienteAberto={quickActions.setModalClienteAberto}
+        <AcaoRapidaFab
+          temaClaro={!isEscuro}
+          oculto={abaAtiva === 'sofia_whatsapp'}
+          onNovoImovel={() => setModalNovoImovel(true)}
+          onNovoLead={() => quickActions.setModalClienteAberto?.(true)}
+          onNovaAvaliacao={() => setAbaAtiva('avaliacao_imovel')}
         />
       </SafeBoundary>
+
+      {/* Hub das assistentes (Sofia • Zara • Tom): oculto no simulador da
+          Secretária IA para não duplicar o chat da Pólen na mesma tela. */}
+      {abaAtiva !== 'sofia_whatsapp' && (
+        <SafeBoundary>
+          <FloatingButtons
+            t={t}
+            abaAtiva={abaAtiva}
+            infoAbaAtiva={infoAbaAtiva}
+            moduloLiberado={moduloLiberado}
+            lidarModuloBloqueado={lidarModuloBloqueado}
+            setAbaAtiva={setAbaAtiva}
+            aberto={hubAssistentesAberto}
+            onFechar={() => setHubAssistentesAberto(false)}
+            setModalTarefaAberto={quickActions.setModalTarefaAberto}
+            setModalFinanceiroAberto={quickActions.setModalFinanceiroAberto}
+            setModalClienteAberto={quickActions.setModalClienteAberto}
+          />
+        </SafeBoundary>
+      )}
     </div>
   );
 }

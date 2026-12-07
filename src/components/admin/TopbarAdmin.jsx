@@ -1,5 +1,5 @@
-import React from 'react';
-import { Menu, HelpCircle, Sun, Moon, LogOut, Sparkles } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Menu, HelpCircle, Sun, Moon, LogOut, Sparkles, Bot, BookOpen } from 'lucide-react';
 
 export default function TopbarAdmin({
   nomeAbaAtiva,
@@ -17,9 +17,35 @@ export default function TopbarAdmin({
   sidebarRecuada = false,
   onToggleRecuada = () => {},
   onAbrirAjuda = () => {},
+  onAbrirSuporte = () => {},
   modoLite = false,
   toggleModoLite = () => {},
 }) {
+  // Menu do "?": manual da aba ativa + suporte com a Sofia (o hub das
+  // assistentes não tem mais botão flutuante próprio).
+  const [menuAjuda, setMenuAjuda] = useState(false);
+  const ajudaRef = useRef(null);
+
+  useEffect(() => {
+    if (!menuAjuda) return undefined;
+    const fecharFora = (e) => {
+      if (ajudaRef.current && !ajudaRef.current.contains(e.target)) setMenuAjuda(false);
+    };
+    const fecharEsc = (e) => {
+      if (e.key === 'Escape') setMenuAjuda(false);
+    };
+    document.addEventListener('mousedown', fecharFora);
+    window.addEventListener('keydown', fecharEsc);
+    return () => {
+      document.removeEventListener('mousedown', fecharFora);
+      window.removeEventListener('keydown', fecharEsc);
+    };
+  }, [menuAjuda]);
+
+  const itemMenuCls = `flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition cursor-pointer ${
+    isEscuro ? 'hover:bg-slate-800/70' : 'hover:bg-slate-100'
+  }`;
+
   return (
     <header
       style={{ backgroundColor: isEscuro ? '#020408' : '#ffffff' }}
@@ -122,20 +148,72 @@ export default function TopbarAdmin({
           </button>
         )}
 
-        {/* Botão '?' - Abre o Modal de Ajuda com DOR/GANHO e Instruções Reais */}
-        <button
-          type="button"
-          onClick={onAbrirAjuda}
-          className={`flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${
-            isEscuro
-              ? 'border-slate-700/80 bg-slate-800/60 text-slate-300 hover:border-emerald-500/50 hover:text-emerald-400 hover:bg-slate-800'
-              : 'border-slate-200 bg-slate-100 text-slate-600 hover:border-emerald-500/50 hover:text-emerald-700 hover:bg-slate-200 shadow-sm'
-          }`}
-          title="Ajuda e manual prático desta aba"
-          aria-label="Ajuda e manual prático desta aba"
-        >
-          <HelpCircle size={15} />
-        </button>
+        {/* Botão '?' — abre o menu de ajuda: manual da aba ativa + suporte com a Sofia */}
+        <div className="relative" ref={ajudaRef}>
+          <button
+            type="button"
+            onClick={() => setMenuAjuda((v) => !v)}
+            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${
+              isEscuro
+                ? 'border-slate-700/80 bg-slate-800/60 text-slate-300 hover:border-emerald-500/50 hover:text-emerald-400 hover:bg-slate-800'
+                : 'border-slate-200 bg-slate-100 text-slate-600 hover:border-emerald-500/50 hover:text-emerald-700 hover:bg-slate-200 shadow-sm'
+            }`}
+            title="Ajuda: manual desta aba e suporte com a Sofia"
+            aria-label="Ajuda: manual desta aba e suporte com a Sofia"
+            aria-haspopup="menu"
+            aria-expanded={menuAjuda}
+          >
+            <HelpCircle size={15} />
+          </button>
+
+          {menuAjuda && (
+            <div
+              role="menu"
+              aria-label="Menu de ajuda"
+              className={`absolute right-0 top-full z-50 mt-2 w-60 overflow-hidden rounded-2xl border p-1.5 shadow-2xl ${
+                isEscuro
+                  ? 'border-slate-700 bg-[#05080c] text-slate-200 shadow-black/50'
+                  : 'border-slate-200 bg-white text-slate-800 shadow-slate-900/10'
+              }`}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuAjuda(false);
+                  onAbrirAjuda();
+                }}
+                className={itemMenuCls}
+              >
+                <BookOpen size={14} className="mt-0.5 shrink-0 text-emerald-500" />
+                <span className="min-w-0">
+                  <strong className="block text-[11px] font-black">Guia e manual desta aba</strong>
+                  <span className={`block truncate text-[10px] ${isEscuro ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Passo a passo e dica de campo
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuAjuda(false);
+                  onAbrirSuporte();
+                }}
+                className={itemMenuCls}
+              >
+                <Bot size={14} className="mt-0.5 shrink-0 text-sky-500" />
+                <span className="min-w-0">
+                  <strong className="block text-[11px] font-black">Suporte com a Sofia</strong>
+                  <span className={`block truncate text-[10px] ${isEscuro ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Assistentes de IA • Sofia, Zara e Tom
+                  </span>
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* Alternador de Tema Claro / Escuro */}
         <button

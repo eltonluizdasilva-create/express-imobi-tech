@@ -133,7 +133,11 @@ export default function CockpitVisaoGeral({
         </div>
       )}
 
-      {/* ─── FAIXA 1: TRILHO VISUAL DO PROCESSO (7 ETAPAS) ──────────────────── */}
+      {/* ─── FAIXA 1: TRILHO VISUAL DO PROCESSO (7 ETAPAS) ────────────────────
+          No Modo Lite esta faixa fica oculta: o card "Configuração Guiada em 4
+          Passos" já é o caminho guiado do corretor iniciante e as duas trilhas
+          competindo na mesma tela atrapalhavam a leitura. */}
+      {!modoLite && (
       <section data-testid="faixa-trilho-processo" className="space-y-3">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-2">
@@ -385,6 +389,7 @@ export default function CockpitVisaoGeral({
           )}
         </div>
       </section>
+      )}
 
       {/* ─── FAIXA 2: GRÁFICOS EXECUTIVOS DE LEITURA RÁPIDA ────────────────── */}
       <section data-testid="faixa-graficos-executivos" className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-5">
@@ -438,7 +443,7 @@ export default function CockpitVisaoGeral({
           </div>
         </div>
 
-        {/* GRÁFICO 2: Saúde & Liquidez da Carteira */}
+        {/* GRÁFICO 2: Imóveis Parados vs. Ativos */}
         <div data-testid="grafico-saude-carteira" className={`p-4 md:p-5 rounded-3xl ${containerCardCls} flex flex-col justify-between`}>
           <div>
             <div className="flex items-center justify-between gap-2 mb-3">
@@ -448,9 +453,9 @@ export default function CockpitVisaoGeral({
                 </div>
                 <div>
                   <h3 className={`text-sm font-extrabold uppercase tracking-tight ${textHeadingCls}`}>
-                    Saúde & Liquidez da Carteira
+                    Imóveis Parados vs. Ativos
                   </h3>
-                  <p className={`text-[11px] ${textMutedCls}`}>Tempo dos imóveis cadastrados</p>
+                  <p className={`text-[11px] ${textMutedCls}`}>Há quantos dias cada imóvel está na carteira</p>
                 </div>
               </div>
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${

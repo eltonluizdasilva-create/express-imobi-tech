@@ -26,6 +26,9 @@ const ICONE_DEGRAU = {
  */
 export default function ModuloMeuPlano({ dadosOficina }) {
   const [mensagem, setMensagem] = useState('');
+  // Estado do modal "Pacote Completo" — usado no card do topo e no rodapé.
+  // Faltava a declaração: a aba Meu Plano quebrava ao renderizar (ReferenceError).
+  const [modalPacoteAberto, setModalPacoteAberto] = useState(false);
 
   const planoAtual = String(dadosOficina?.plano || 'gratis');
   const chavePlano = useMemo(() => chaveCanonica(planoAtual), [planoAtual]);

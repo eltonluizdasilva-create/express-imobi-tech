@@ -27,23 +27,25 @@ export const MODULOS_EXCLUSIVOS_PLUS = [
   'reunioes-atas',
   'pos_venda',
   'agentes_ia',
-  'sofia_whatsapp',
   'nucleo_tom',
   'mapa_inteligencia',
 ];
 
 /**
  * Retorna se o Modo Lite está ativado a partir do storage.
+ * PADRÃO PARA NOVAS CONTAS: `true` (Modo Lite limpo até o usuário alternar para Completo).
  */
 export function lerEstadoModoLite() {
   try {
     if (typeof localStorage !== 'undefined') {
-      return localStorage.getItem(CHAVE_MODO_LITE) === 'true';
+      const salvo = localStorage.getItem(CHAVE_MODO_LITE);
+      if (salvo === null) return true;
+      return salvo !== 'false';
     }
   } catch {
     // fallback se localStorage bloqueado
   }
-  return false;
+  return true;
 }
 
 /**

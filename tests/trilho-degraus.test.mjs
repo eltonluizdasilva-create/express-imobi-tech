@@ -277,6 +277,8 @@ test('Admin Total no dev local sai da mesma fonte do crachá, do trilho e do log
   const fonteApp = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
   assert.ok(fonteApp.includes("import { ambienteDevLocal } from './lib/acesso-plano';"));
   assert.ok(fonteApp.includes('const ACESSO_LOCAL_DEV = ambienteDevLocal();'));
-  assert.ok(fonteApp.includes('if (ACESSO_LOCAL_DEV) return children;'));
+  // O curto-circuito dev local continua existindo; hoje ele também trava a rota
+  // já montada (rotaJaMontadaRef) para não piscar a tela de carregamento.
+  assert.match(fonteApp, /if \(ACESSO_LOCAL_DEV\) \{\r?\n\s+rotaJaMontadaRef\.current = true;\r?\n\s+return children;/);
 });
 

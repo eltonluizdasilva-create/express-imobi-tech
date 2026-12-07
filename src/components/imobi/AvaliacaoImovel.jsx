@@ -22,13 +22,16 @@ import {
   CATEGORIAS_RADAR, IMPACTOS_RADAR, ANCORAS_PREDEFINIDAS,
   calcularIndiceLiquidez, gerarParecerFatorLocalizacao, gerarArgumentoWhatsAppLocalizacao,
 } from '../../lib/radarEntorno';
+import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { db } from '../../lib/firebase';
+import { ESTAGIO_AVALIACAO_CRM, montarCardAvaliacaoCrm } from '../../lib/avaliacaoCrm.js';
 
 const card = 'bg-[#020408] border border-slate-800 rounded-3xl';
 const labelCls = 'block text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1.5';
 const inputCls = 'w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-[#10b981]';
 const brl = (v) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 
-export default function AvaliacaoImovel({ setAbaAtiva, onExportarCaptacao }) {
+export default function AvaliacaoImovel({ setAbaAtiva, onExportarCaptacao, imobiliariaId = '' }) {
   const corAba = corDaAba('avaliacao_imovel');
   const prefs = lerPreferencias();
 
@@ -81,6 +84,11 @@ export default function AvaliacaoImovel({ setAbaAtiva, onExportarCaptacao }) {
   const [copiadoCampo, setCopiadoCampo] = useState(null);
   const [blocoMaterialAberto, setBlocoMaterialAberto] = useState(true);
   const [exportadoOk, setExportadoOk] = useState(false);
+  const [msgCrm, setMsgCrm] = useState('');
+  // Com tenant + Firestore, o export vira uma ponte real para o CRM: o card
+  // nasce no funil e o corretor escolhe o próximo passo em vez de ser levado
+  // automaticamente para a vitrine.
+  const comCrm = Boolean(imobiliariaId && db);
   const [erroAudio, setErroAudio] = useState('');
   const [okAudio, setOkAudio] = useState('');
   const reconhecimentoRef = useRef(null);
@@ -297,8 +305,35 @@ export default function AvaliacaoImovel({ setAbaAtiva, onExportarCaptacao }) {
       localStorage.setItem('express_imobi_rascunho_captacao', JSON.stringify(rascunho));
     } catch {}
 
+    // Integração Avaliação → CRM: o card nasce no funil de clientes já na etapa
+    // "Avaliação / Captação", com valor estimado, áreas e referência do imóvel.
+    if (comCrm) {
+      const cardAvaliacao = montarCardAvaliacaoCrm({
+        solicitante,
+        cidade,
+        bairro,
+        valor: rascunho.valor,
+        areaTotal,
+        areaConstruida,
+        corretor: corretorNome,
+        creci,
+        referencia: rascunho.referencia,
+        observacoes: rascunho.observacoes,
+      });
+      setMsgCrm('');
+      addDoc(collection(db, 'oficinas', imobiliariaId, 'leads_imobi'), {
+        ...cardAvaliacao,
+        criadoEm: serverTimestamp(),
+      })
+        .then(() => setMsgCrm(`Card criado no CRM · etapa ${ESTAGIO_AVALIACAO_CRM}`))
+        .catch(() => setMsgCrm('Avaliação salva. O card do CRM será criado na próxima tentativa.'));
+    }
+
     setExportadoOk(true);
     setTimeout(() => {
+      // Card criado no CRM: nada de redirecionar sozinho — a próxima ação
+      // ("Ver no CRM" ou "Cadastrar na vitrine") é escolha do corretor.
+      if (comCrm) return;
       if (typeof onExportarCaptacao === 'function') {
         onExportarCaptacao(rascunho);
       } else if (typeof setAbaAtiva === 'function') {
@@ -736,16 +771,31 @@ Escreva 2 parágrafos objetivos defendendo a localização e o valor pedido pera
 
                         {/* Botão de Exportação para Captação & Imóveis */}
                         <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-slate-800/80">
-                          <span className="text-[11px] text-slate-400">
-                            Pronto para cadastrar na vitrine e nos portais?
-                          </span>
+                          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                            <span className={msgCrm ? 'text-[11px] font-bold text-emerald-400' : 'text-[11px] text-slate-400'}>
+                              {msgCrm || 'Pronto para cadastrar na vitrine e nos portais?'}
+                            </span>
+                            {exportadoOk && comCrm && typeof setAbaAtiva === 'function' && (
+                              <button
+                                type="button"
+                                onClick={() => setAbaAtiva('funil_leads')}
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-emerald-300 hover:bg-emerald-500/20 transition cursor-pointer"
+                              >
+                                Ver no CRM <ArrowRight size={11} />
+                              </button>
+                            )}
+                          </div>
                           <button
                             type="button"
                             onClick={exportarParaCaptacao}
                             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-4 py-2.5 text-xs font-black uppercase tracking-wider transition shadow-lg shadow-emerald-500/20 cursor-pointer"
                           >
                             {exportadoOk ? <Check size={14} /> : <ArrowRight size={14} />}
-                            <span>{exportadoOk ? 'Redirecionando...' : 'Exportar para Captação & Imóveis'}</span>
+                            <span>
+                              {exportadoOk
+                                ? (comCrm ? 'Salvo no CRM' : 'Redirecionando...')
+                                : 'Exportar para Captação & Imóveis'}
+                            </span>
                           </button>
                         </div>
                       </div>

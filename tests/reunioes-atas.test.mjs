@@ -64,12 +64,8 @@ test('acesso: PLUS ou IA Tom ou Admin Total; o resto volta para Meu Plano', () =
   );
   // `brainLiberado` continua sendo Admin Total ou contratação da IA Tom.
   assert.match(admin, /const brainLiberado = Boolean\(ehAdminTotal \|\| temExpressBrain\(contaAcesso\)\);/);
-  // Item da Sidebar usa exatamente a mesma condição de cadeado.
-  assert.match(
-    sidebar,
-    /id: 'reunioes-atas',[\s\S]*?bloqueado: !acessoPlusLiberado && !brainLiberado && !ehAdminTotal,/,
-  );
-  // AdminNovo precisa repassar o estado da IA Tom para a Sidebar.
+  // A Sidebar não é mais a dona do cadeado deste item: com a navegação enxuta
+  // ele saiu da vitrine e o acesso é decidido pela guarda de aba acima.
   assert.match(admin, /<SidebarAdmin[\s\S]*?brainLiberado=\{brainLiberado\}/);
   assert.match(sidebar, /brainLiberado = false,/, 'Sidebar sem a prop brainLiberado');
 });
@@ -86,9 +82,13 @@ test('trilho e pilar do topo tratam o módulo como PLUS (com cadeado coerente)',
   assert.match(admin, /MAPA_DETALHES_ABAS\['reunioes-atas'\] = \{/);
 });
 
-test('Sidebar: pilar PLUS anuncia 10 módulos com o microfone', () => {
-  assert.match(sidebar, /descricaoGrupo: '10 módulos estratégicos/);
-  assert.match(sidebar, /id: 'reunioes-atas',[\s\S]*?label: 'Reuniões & Atas IA',/);
+test('Sidebar: Reuniões & Atas IA sai da vitrine com a rota preservada', () => {
+  // Reestruturação da navegação: o item deixou a vitrine (standby do Modo
+  // Completo), mas a tela continua registrada no AdminNovo — o teste anterior
+  // garante rótulos e detalhes da aba.
+  assert.doesNotMatch(sidebar, /id: 'reunioes-atas',[\s\S]{0,80}?label: 'Reuniões & Atas IA',/);
+  assert.match(sidebar, /reunioes-atas/);
+  assert.match(admin, /LABELS_ABAS_IMOBI\['reunioes-atas'\] = 'Reuniões & Atas IA';/);
 });
 
 test('copy, manual e cor da aba existem', () => {

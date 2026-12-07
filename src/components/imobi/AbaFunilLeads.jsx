@@ -6,6 +6,7 @@ import { registrarEventoLead, TIPOS_EVENTO } from '../../services/girardEngine';
 
 const COLUNAS_FUNIL = [
   { titulo: 'Novo Lead', equivalentes: ['Novo Lead'] },
+  { titulo: 'Avaliação / Captação', equivalentes: ['Avaliação / Captação'] },
   { titulo: 'Em Atendimento', equivalentes: ['Em Atendimento', 'Qualificado IA'] },
   { titulo: 'Visita Agendada', equivalentes: ['Visita Agendada'] },
   { titulo: 'Fechado', equivalentes: ['Fechado', 'Proposta / Fechamento'] },
@@ -281,6 +282,7 @@ export default function AbaFunilLeads({
                           className="bg-slate-900 border border-slate-700 rounded-lg text-[11px] text-slate-200 px-2 py-1"
                         >
                           <option value="Novo Lead">Novo Lead</option>
+                          <option value="Avaliação / Captação">Avaliação / Captação</option>
                           <option value="Em Atendimento">Em Atendimento</option>
                           <option value="Visita Agendada">Visita Agendada</option>
                           <option value="Fechado">Fechado</option>

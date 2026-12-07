@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Bot,
-  Sparkles,
   X,
   Send,
   HelpCircle,
@@ -196,7 +195,11 @@ function gerarRespostaFallback(personaId, pergunta, abaAtiva, infoAba) {
   return 'Olá! Como posso ajudar você hoje no Express Imobi Tech?';
 }
 
-// ─── COMPONENTE PRINCIPAL: HUB FLUTUANTE DE ASSISTENTES IA ───────────────────
+// ─── COMPONENTE PRINCIPAL: HUB DE ASSISTENTES IA (SOFIA • ZARA • TOM) ────────
+//
+// Sem botão flutuante próprio: o canto inferior direito pertence ao "+" de
+// ações rápidas (`AcaoRapidaFab`). Este hub é aberto pelo ícone "?" da topbar
+// (`onAbrirSuporte`) e controlado pela prop `aberto`.
 
 export default function FloatingButtons({
   t = { bgCardAlt: '#020408', border: '#1e293b' },
@@ -205,8 +208,13 @@ export default function FloatingButtons({
   moduloLiberado = null,
   lidarModuloBloqueado = null,
   setAbaAtiva = null,
+  aberto = false,
+  onFechar = null,
 }) {
-  const [chatAberto, setChatAberto] = useState(false);
+  const chatAberto = Boolean(aberto);
+  const fecharChat = () => {
+    if (typeof onFechar === 'function') onFechar();
+  };
   const [personaAtiva, setPersonaAtiva] = useState('sofia');
   const [guiaAbaAberto, setGuiaAbaAberto] = useState(false);
   const [inputTexto, setInputTexto] = useState('');
@@ -245,6 +253,16 @@ export default function FloatingButtons({
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [conversas, personaAtiva, chatAberto]);
+
+  // Fecha o hub com ESC (o chat é um overlay de tela cheia)
+  useEffect(() => {
+    if (!chatAberto) return undefined;
+    const fecharEsc = (e) => {
+      if (e.key === 'Escape' && typeof onFechar === 'function') onFechar();
+    };
+    window.addEventListener('keydown', fecharEsc);
+    return () => window.removeEventListener('keydown', fecharEsc);
+  }, [chatAberto, onFechar]);
 
   // Contagem de limite de demonstração para Zara e Tom
   const temZaraAtiva = moduloLiberado ? moduloLiberado('agentes_ia') : false;
@@ -367,37 +385,16 @@ export default function FloatingButtons({
 
   return (
     <>
-      {/* ─── BOTÃO FLUTUANTE ÚNICO: RECOLHIDO POR PADRÃO (APENAS O CÍRCULO) ─── */}
-      {/* Mobile: `bottom-20` mantém o botão acima da barra inferior fixa (Início/pilares) */}
-      {/* para não cobrir o atalho "Início" — o rótulo só aparece dentro do hub aberto. */}
-      <div className="fixed bottom-20 right-4 md:bottom-6 md:right-6 z-[60] flex items-center">
-        <button
-          type="button"
-          onClick={() => setChatAberto((v) => !v)}
-          className="group relative flex h-14 w-14 items-center justify-center rounded-full border border-emerald-500/40 bg-[#020408]/95 shadow-[0_0_25px_rgba(16,185,129,0.35)] backdrop-blur-md transition-all duration-300 hover:scale-105 hover:border-emerald-400 hover:shadow-[0_0_35px_rgba(16,185,129,0.5)] active:scale-95 cursor-pointer"
-          aria-label="Sofia • Zara • Tom — abrir assistentes de IA"
-          aria-expanded={chatAberto}
-          title="Assistentes de IA • Sofia • Zara • Tom"
-        >
-          {/* Micro-indicador pulsante */}
-          <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 flex h-2.5 w-2.5">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
-          </span>
-
-          {/* Ícone com gradiente — único elemento visível no estado recolhido */}
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-tr from-emerald-500 via-teal-400 to-sky-400 text-[#020408] shadow-sm">
-            <Sparkles size={18} />
-          </span>
-        </button>
-      </div>
-
-      {/* ─── JANELA DE CHAT COM 3 PERSONAS (ABAS INTERNAS) ──────────────── */}
+      {/* ─── HUB ABERTO PELO "?" DA TOPBAR (sem botão flutuante próprio) ─── */}
       {chatAberto && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+        <div
+          className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in"
+          onClick={fecharChat}
+        >
           <div
             style={{ backgroundColor: '#020408' }}
             className={`w-full max-w-lg h-[86vh] sm:h-[640px] rounded-3xl border ${personaConfig.corBorda} shadow-2xl overflow-hidden flex flex-col transition-all duration-300`}
+            onClick={(e) => e.stopPropagation()}
           >
             {/* ─── CABEÇALHO DO CHAT COM AS 3 ABAS DE PERSONAS ────────────── */}
             <div className="border-b border-slate-800/90 bg-[#04070c] p-3.5 space-y-3">
@@ -469,7 +466,7 @@ export default function FloatingButtons({
                 {/* Botão de Fechar */}
                 <button
                   type="button"
-                  onClick={() => setChatAberto(false)}
+                  onClick={fecharChat}
                   className="h-8 w-8 rounded-full border border-slate-800 bg-[#020408] flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
                   aria-label="Fechar janela de chat"
                 >
@@ -641,7 +638,7 @@ export default function FloatingButtons({
                       if (typeof setAbaAtiva === 'function') {
                         setAbaAtiva('meuplano');
                       }
-                      setChatAberto(false);
+                      fecharChat();
                     }}
                     className={`w-full py-2.5 rounded-xl font-black text-xs uppercase tracking-wider text-white shadow-lg cursor-pointer transition ${
                       personaAtiva === 'zara'

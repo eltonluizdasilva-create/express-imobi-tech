@@ -12,8 +12,12 @@ export const OPCOES_RESPONDER_AUDIO = Object.freeze([
   'sempre',
 ]);
 
+export const DEFAULT_NOME_ASSISTENTE = 'Pólen';
+export const TETO_MCMV_RENDA_BRUTA = 8600;
+
 export const DEFAULT_POLEN_CONFIG = Object.freeze({
   ativa: true,
+  nomeAssistente: DEFAULT_NOME_ASSISTENTE,
   provider: 'deepseek',
   imobiliaria: {
     nome: '',
@@ -28,10 +32,15 @@ export const DEFAULT_POLEN_CONFIG = Object.freeze({
       'Acolhedor, próximo, direto e consultivo (mensagens curtas de WhatsApp sem textão)',
   },
   campanhaAtiva: {
+    id: 'CAMPANHA_VIP',
     ativa: false,
     nome: '',
     construtora: '',
     status: '',
+    bairro: '',
+    descricaoSensorial: '',
+    fotos: [],
+    linkLocalizacao: '',
     diferenciais: [],
     regraPreco: '',
   },
@@ -47,6 +56,7 @@ export const HUBNER_OFICINA_ID = 'hubner_imoveis';
 
 export const HUBNER_POLEN_CONFIG = Object.freeze({
   ativa: true,
+  nomeAssistente: DEFAULT_NOME_ASSISTENTE,
   provider: 'deepseek',
   imobiliaria: {
     nome: 'Hubner Imóveis',
@@ -61,19 +71,28 @@ export const HUBNER_POLEN_CONFIG = Object.freeze({
       'Acolhedor, próximo, direto e consultivo (jeito mineiro profissional, mensagens curtas de WhatsApp sem textão)',
   },
   campanhaAtiva: {
+    id: 'CAMPANHA_VIP',
     ativa: true,
     nome: 'Breve Lançamento Realiza Construtora - Araguari',
     construtora: 'Realiza Construtora',
     status: 'Pré-lançamento (Lista VIP aberta antes da tabela oficial)',
+    bairro: 'Região do Bahamas · Araguari/MG',
+    descricaoSensorial:
+      'Condomínio fechado pensado para o aconchego da família, com portaria segura, ambientes arejados e a praticidade de estar a 2 minutos do Supermercado Bahamas.',
+    fotos: [
+      'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?w=700&auto=format&fit=crop&q=80',
+      'https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?w=700&auto=format&fit=crop&q=80',
+    ],
+    linkLocalizacao: 'https://www.google.com/maps/search/?api=1&query=Supermercado+Bahamas+Araguari+MG',
     diferenciais: [
       'Condomínio fechado de apartamentos em Araguari/MG',
       'Localização estratégica: a 2 minutos do Supermercado Bahamas',
-      'Enquadrado no programa Minha Casa Minha Vida (MCMV)',
+      'Enquadrado no programa Minha Casa Minha Vida (para rendas familiares até R$ 8.600) ou financiamento SBPE/direto para faixas superiores',
       'Financiamento facilitado pela Caixa Econômica Federal',
-      'Possibilidade de uso de FGTS e subsídio do governo conforme análise de renda',
+      'Possibilidade de uso de FGTS e composição de renda conforme análise',
     ],
     regraPreco:
-      'Ainda não existe tabela oficial liberada. Nunca inventar valores de parcelas, metragem, entrada ou data de entrega. Explicar que quem entra na Lista VIP da Hubner Imóveis recebe a tabela em primeira mão e tem prioridade na escolha das unidades no lançamento.',
+      'Ainda não existe tabela oficial liberada. Nunca inventar valores de parcelas, metragem, entrada ou data de entrega. Explicar que quem tem ficha adiantada na Lista VIP da Hubner Imóveis recebe a tabela em primeira mão e prioridade na escolha das unidades.',
   },
   recursos: {
     consultarHistoricoCrm: true,
@@ -98,6 +117,20 @@ function textoLimpo(valor, fallback = '') {
   return s || fallback;
 }
 
+/** Retorna o nome white-label da secretária IA configurado no tenant (padrão: "Pólen"). */
+export function obterNomeAssistente(polenConfig = null) {
+  const bruto =
+    polenConfig?.nomeAssistente ??
+    polenConfig?.imobiliaria?.nomeAssistente ??
+    '';
+  const limpo = String(bruto ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40);
+  return limpo || DEFAULT_NOME_ASSISTENTE;
+}
+
 /**
  * Normaliza qualquer objeto parcial `polenConfig` vindo do Firestore ou da UI,
  * garantindo todos os sub-blocos (`imobiliaria`, `campanhaAtiva`, `recursos`).
@@ -112,6 +145,10 @@ export function normalizarPolenConfig(bruto = {}, dadosImobiliariaFallback = {})
     ? dadosImobiliariaFallback
     : {};
 
+  const nomeAssistente = obterNomeAssistente({
+    nomeAssistente: src.nomeAssistente ?? imobSrc.nomeAssistente ?? fb.nomeAssistente,
+  });
+
   const diferenciaisBrutos = Array.isArray(campSrc.diferenciais)
     ? campSrc.diferenciais
     : typeof campSrc.diferenciais === 'string'
@@ -122,6 +159,39 @@ export function normalizarPolenConfig(bruto = {}, dadosImobiliariaFallback = {})
     .map((d) => String(d ?? '').trim())
     .filter(Boolean)
     .slice(0, 20);
+
+  const fotosCampBrutas = Array.isArray(campSrc.fotos)
+    ? campSrc.fotos
+    : typeof campSrc.fotos === 'string'
+      ? campSrc.fotos.split(/\r?\n/)
+      : [];
+  const ehCampanhaRealizaHubner =
+    /realiza/i.test(String(campSrc.nome || campSrc.construtora || '')) ||
+    /bahamas/i.test(diferenciais.join(' '));
+  const fotosCampanha = fotosCampBrutas
+    .map((u) => limparUrlMarkdown(u))
+    .filter((u) => /^https?:\/\//i.test(u))
+    .slice(0, 4);
+
+  const fotosFinaisCampanha =
+    fotosCampanha.length > 0
+      ? fotosCampanha
+      : ehCampanhaRealizaHubner
+        ? [...HUBNER_POLEN_CONFIG.campanhaAtiva.fotos]
+        : [];
+
+  const bairroCampanha = textoLimpo(
+    campSrc.bairro,
+    ehCampanhaRealizaHubner ? HUBNER_POLEN_CONFIG.campanhaAtiva.bairro : '',
+  );
+  const descricaoSensorialCampanha = textoLimpo(
+    campSrc.descricaoSensorial,
+    ehCampanhaRealizaHubner ? HUBNER_POLEN_CONFIG.campanhaAtiva.descricaoSensorial : '',
+  );
+  const linkLocalizacaoCampanha = limparUrlMarkdown(
+    campSrc.linkLocalizacao ||
+      (ehCampanhaRealizaHubner ? HUBNER_POLEN_CONFIG.campanhaAtiva.linkLocalizacao : ''),
+  );
 
   const responderAudio = OPCOES_RESPONDER_AUDIO.includes(recSrc.responderComAudio)
     ? recSrc.responderComAudio
@@ -134,6 +204,7 @@ export function normalizarPolenConfig(bruto = {}, dadosImobiliariaFallback = {})
 
   return {
     ativa: src.ativa !== undefined ? Boolean(src.ativa) : DEFAULT_POLEN_CONFIG.ativa,
+    nomeAssistente,
     provider,
     imobiliaria: {
       nome: textoLimpo(imobSrc.nome, textoLimpo(fb.nome || fb.nomeImobiliaria || fb.nomeOficina)),
@@ -147,10 +218,15 @@ export function normalizarPolenConfig(bruto = {}, dadosImobiliariaFallback = {})
       tomDeVoz: textoLimpo(imobSrc.tomDeVoz, DEFAULT_POLEN_CONFIG.imobiliaria.tomDeVoz),
     },
     campanhaAtiva: {
+      id: textoLimpo(campSrc.id, 'CAMPANHA_VIP'),
       ativa: Boolean(campSrc.ativa),
       nome: textoLimpo(campSrc.nome),
       construtora: textoLimpo(campSrc.construtora),
       status: textoLimpo(campSrc.status),
+      bairro: bairroCampanha,
+      descricaoSensorial: descricaoSensorialCampanha,
+      fotos: fotosFinaisCampanha,
+      linkLocalizacao: linkLocalizacaoCampanha,
       diferenciais,
       regraPreco: textoLimpo(campSrc.regraPreco),
     },

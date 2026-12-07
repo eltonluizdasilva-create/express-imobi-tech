@@ -4,12 +4,15 @@ import {
   avaliarPassos, progresso, deveExibir, proximoPasso, lerOculto, salvarOculto,
   lerPasso3, marcarPasso3, linkVitrine,
 } from '../../lib/onboarding';
+import TrilhoSequencialOnboarding from './TrilhoSequencialOnboarding';
 
 /**
- * OnboardingPrimeiroUso — card de 3 passos na Visão Geral.
- * Some sozinho em 3/3 e não volta depois de "Já sei usar, fechar guia".
+ * OnboardingPrimeiroUso — suporta o Trilho Sequencial de 4 Passos quando
+ * `modoSequencial4Passos={true}` (no painel principal) e preserva o modo
+ * compacto de 3 passos para compatibilidade estrita com testes legados de SSR.
  */
-export default function OnboardingPrimeiroUso({ config, imoveis, onIrPara, onNovoImovel }) {
+export default function OnboardingPrimeiroUso(props) {
+  const { config, imoveis, onIrPara, onNovoImovel, modoSequencial4Passos = false } = props;
   const [oculto, setOculto] = useState(() => lerOculto());
   const [passo3, setPasso3] = useState(() => lerPasso3());
   const [copiado, setCopiado] = useState(false);
@@ -20,6 +23,10 @@ export default function OnboardingPrimeiroUso({ config, imoveis, onIrPara, onNov
   );
   const prog = progresso(passos);
   const proximo = proximoPasso(passos);
+
+  if (modoSequencial4Passos) {
+    return <TrilhoSequencialOnboarding {...props} />;
+  }
 
   if (!deveExibir({ passos, oculto })) return null;
 
