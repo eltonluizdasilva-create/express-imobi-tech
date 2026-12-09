@@ -6,7 +6,8 @@
  * Fluxo ponta a ponta na estrutura canônica do projeto:
  *   1. Valida `oficinaId` e token em tempo constante (`configuracoes/polen`,
  *      `configuracoes/portais`, `POLEN_WEBHOOK_SECRET` ou `WEBHOOK_SECRET`,
- *      ou ID token Firebase para testes autenticados do painel).
+ *      ou ID token Firebase — que vale só para a própria imobiliária, dono ou
+ *      corretor, ou para o master da plataforma).
  *   2. Carrega `oficinas/{oficinaId}` e `oficinas/{oficinaId}/config/geral`,
  *      mesclando `polenConfig` (Core Geral + Camada Específica do tenant).
  *   3. Localiza lead existente em `oficinas/{oficinaId}/leads_imobi` pelo
@@ -301,7 +302,82 @@ async function chamarMotorIAServidor(corpoIA, fetchImpl = globalThis.fetch) {
   throw new Error(ultimoErro);
 }
 
-async function autorizarWebhook(req, oficinaId, dbDeps) {
+/** Papéis de conta que operam a própria imobiliária no webhook da Pólen. */
+const PAPEIS_MEMBRO_IMOBILIARIA = ['dono', 'admin', 'gerente', 'corretor', 'master'];
+
+/**
+ * Quem pode usar o webhook da Pólen com um ID token do Firebase — função pura.
+ * ============================================================================
+ * Regra: o token vale só para a PRÓPRIA imobiliária (dono ou corretor/membro
+ * da equipe) ou para o master da plataforma, que atende qualquer imobiliária.
+ * Conta de uma imobiliária nunca acede a outra por este caminho.
+ *
+ * @returns {{ok: true, papel: string} | {ok: false, codigo: string, mensagem: string}}
+ */
+export function decidirAcessoImobiliaria({ uid, claims = {}, oficinaId, vinculo = {} } = {}) {
+  const solicitante = String(uid ?? '').trim();
+  const id = String(oficinaId ?? '').trim();
+
+  if (!solicitante || !id) {
+    return {
+      ok: false,
+      codigo: 'unauthenticated',
+      mensagem: 'Sessão sem imobiliária vinculada. Entre novamente para continuar.',
+    };
+  }
+
+  if (claims?.admin === true) {
+    return { ok: true, papel: 'master' };
+  }
+
+  const donoUid = String(vinculo.donoUid ?? '').trim();
+  const uidDaImobiliaria = String(vinculo.uidDaImobiliaria ?? '').trim();
+  if (solicitante === id || (donoUid && donoUid === solicitante) || (uidDaImobiliaria && uidDaImobiliaria === solicitante)) {
+    return { ok: true, papel: 'dono' };
+  }
+
+  const papel = String(vinculo.papel ?? '').trim().toLowerCase();
+  if (vinculo.membroEquipe === true) {
+    const papelNaEquipe = PAPEIS_MEMBRO_IMOBILIARIA.includes(papel) ? papel : 'corretor';
+    return { ok: true, papel: papelNaEquipe };
+  }
+
+  if (vinculo.oficinaDoUsuario && String(vinculo.oficinaDoUsuario).trim() === id) {
+    return { ok: true, papel: PAPEIS_MEMBRO_IMOBILIARIA.includes(papel) ? papel : 'corretor' };
+  }
+
+  return {
+    ok: false,
+    codigo: 'permission-denied',
+    mensagem: 'Esta conta não tem acesso a outra imobiliária.',
+  };
+}
+
+/**
+ * Vínculo do usuário autenticado com a imobiliária pedida, lido pelo Admin SDK
+ * (ignora as rules): `usuarios/{uid}`, `oficinas/{oficinaId}` e a equipe.
+ */
+async function resolverVinculoDaImobiliaria(dbDeps, uid, oficinaId) {
+  try {
+    const [usuario, imobiliaria, membroEquipe] = await Promise.all([
+      dbDeps.obterDocumento(`usuarios/${uid}`).catch(() => null),
+      dbDeps.obterDocumento(`oficinas/${oficinaId}`).catch(() => null),
+      dbDeps.obterDocumento(`oficinas/${oficinaId}/equipe/${uid}`).catch(() => null),
+    ]);
+    return {
+      donoUid: String(imobiliaria?.donoUid || '').trim(),
+      uidDaImobiliaria: String(imobiliaria?.uid || '').trim(),
+      oficinaDoUsuario: String(usuario?.oficinaId || '').trim(),
+      papel: String(usuario?.papel || '').trim().toLowerCase(),
+      membroEquipe: Boolean(membroEquipe),
+    };
+  } catch (erro) {
+    console.warn('[polen-webhook] vínculo da imobiliária indisponível:', erro?.message || erro);
+    return { donoUid: '', uidDaImobiliaria: '', oficinaDoUsuario: '', papel: '', membroEquipe: false };
+  }
+}
+
+async function autorizarWebhook(req, oficinaId, dbDeps, verificarTokenImpl = verificarIdToken) {
   const tokenRecebido = String(
     req.query?.token ||
     req.headers?.['x-polen-token'] ||
@@ -333,11 +409,23 @@ async function autorizarWebhook(req, oficinaId, dbDeps) {
     }
   }
 
-  // 3. Firebase ID token válido (testes autenticados a partir do Painel Admin)
+  // 3. ID token Firebase — vale só para a PRÓPRIA imobiliária (dono ou
+  //    corretor/membro da equipe) ou para o master da plataforma. Antes da
+  //    D-23.38 qualquer token válido abria qualquer `oficinaId`.
   if (authHeader) {
-    const verificado = await verificarIdToken(authHeader).catch(() => ({ ok: false }));
+    const verificado = await verificarTokenImpl(authHeader).catch(() => ({ ok: false }));
     if (verificado?.ok) {
-      return { ok: true, via: 'firebase_auth', uid: verificado.uid };
+      const vinculo = await resolverVinculoDaImobiliaria(dbDeps, verificado.uid, oficinaId);
+      const acesso = decidirAcessoImobiliaria({
+        uid: verificado.uid,
+        claims: verificado.claims || {},
+        oficinaId,
+        vinculo,
+      });
+      if (acesso.ok) {
+        return { ok: true, via: 'firebase_auth', uid: verificado.uid, papel: acesso.papel };
+      }
+      return { ok: false, status: 403, motivo: acesso.codigo };
     }
   }
 
@@ -357,6 +445,7 @@ export function criarPolenWebhookHandler(deps = {}) {
   };
   const fetchImpl = deps.fetchImpl || globalThis.fetch;
   const chamarIA = deps.chamarIA || ((corpoIA) => chamarMotorIAServidor(corpoIA, fetchImpl));
+  const verificarToken = deps.verificarToken || verificarIdToken;
   const env = deps.env || process.env;
 
   return async function handler(req, res) {
@@ -399,11 +488,16 @@ export function criarPolenWebhookHandler(deps = {}) {
       return res.status(429).json({ error: 'Muitas requisições' });
     }
 
-    const auth = deps.ignorarAuth ? { ok: true, via: 'test' } : await autorizarWebhook(req, oficinaId, dbDeps);
+    const auth = deps.ignorarAuth
+      ? { ok: true, via: 'test' }
+      : await autorizarWebhook(req, oficinaId, dbDeps, verificarToken);
     if (!auth.ok) {
-      return res.status(401).json({
-        error: 'Não autorizado',
-        hint: 'Envie ?token=<segredo>, cabeçalho x-polen-token ou Authorization: Bearer <token>.',
+      const semPermissao = auth.status === 403;
+      return res.status(semPermissao ? 403 : 401).json({
+        error: semPermissao ? 'Acesso negado a esta imobiliária' : 'Não autorizado',
+        hint: semPermissao
+          ? 'O ID token do Firebase só acede à própria imobiliária (dono ou corretor). O master da plataforma acede a qualquer uma.'
+          : 'Envie ?token=<segredo>, cabeçalho x-polen-token ou Authorization: Bearer <token>.',
       });
     }
 

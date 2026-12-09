@@ -44,7 +44,7 @@ async function certificados() {
 
 /**
  * @param {string} idToken
- * @returns {Promise<{ok: true, uid: string} | {ok: false, motivo: string}>}
+ * @returns {Promise<{ok: true, uid: string, claims: object} | {ok: false, motivo: string}>}
  */
 export async function verificarIdToken(idToken) {
   const bruto = String(idToken || '').replace(/^Bearer\s+/i, '').trim();
@@ -90,7 +90,10 @@ export async function verificarIdToken(idToken) {
   }
   if (!claims.sub || typeof claims.sub !== 'string') return { ok: false, motivo: 'uid ausente' };
 
-  return { ok: true, uid: claims.sub };
+  // `claims` inclui o custom claim `admin` (master da plataforma) — usado pelo
+  // webhook da Pólen para liberar qualquer imobiliária. Quem já lia só `uid`
+  // continua a funcionar.
+  return { ok: true, uid: claims.sub, claims };
 }
 
 export function projetoFirebase() {

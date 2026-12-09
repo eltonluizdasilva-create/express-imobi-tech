@@ -427,27 +427,55 @@ service cloud.firestore {
       );
     }
     // ------------- agenda pública de consultoria (Suporte Especialista) -----
-    // A grade é pública: o visitante vê os horários antes de ter conta.
-    // Regra de ouro: ninguém derruba a reserva de outra pessoa.
-    //   • criar  : qualquer um, mas SÓ como 'ocupado' (agendamento do cliente);
-    //              'livre'/'reservado' é exclusivo do admin da plataforma
-    //   • alterar: admin livre; cliente só de 'livre' → 'ocupado' no mesmo dia
-    //   • apagar : só admin
+    // A grade é pública: data, horário e status ficam legíveis antes de ter
+    // conta. Nome, imobiliária e WhatsApp do cliente NÃO moram na grade — vão
+    // para `contato/atual`, que só a imobiliária que reservou e o master da
+    // plataforma conseguem ler (D-23.38).
+    //   • grade  : leitura pública; criar exige conta e só como 'ocupado';
+    //              alterar de 'livre' → 'ocupado' no mesmo dia; apagar só admin
+    //   • contato: ler = membro da imobiliária do registro ou master;
+    //              criar = membro da própria imobiliária ou master;
+    //              alterar/apagar = só admin (ninguém sobrescreve reserva alheia)
     match /agenda_consultoria/{docId} {
       allow read: if true;
       allow create: if isAdminPlataforma()
         || (
-          request.resource.data.status == 'ocupado'
-          && request.resource.data.keys().hasAll(['data', 'horario', 'status', 'clienteNome', 'clienteWhatsApp'])
+          authed()
+          && request.resource.data.status == 'ocupado'
+          && request.resource.data.keys().hasAll(['data', 'horario', 'status'])
+          && !request.resource.data.keys().hasAny(['clienteNome', 'clienteImobiliaria', 'clienteWhatsApp'])
         );
       allow update: if isAdminPlataforma()
         || (
-          resource.data.status == 'livre'
+          authed()
+          && resource.data.status == 'livre'
           && request.resource.data.status == 'ocupado'
           && request.resource.data.data == resource.data.data
           && request.resource.data.horario == resource.data.horario
+          && !request.resource.data.keys().hasAny(['clienteNome', 'clienteImobiliaria', 'clienteWhatsApp'])
         );
       allow delete: if isAdminPlataforma();
+
+      // Dado pessoal da reserva — fora da grade pública, uma coleção por dentro.
+      match /contato/{contatoId} {
+        allow read: if authed() && (
+          isAdminPlataforma()
+          || (
+            resource.data.oficinaId is string
+            && resource.data.oficinaId != ''
+            && membroOficina(resource.data.oficinaId)
+          )
+        );
+        allow create: if isAdminPlataforma()
+          || (
+            authed()
+            && request.resource.data.keys().hasAll(['oficinaId', 'clienteNome', 'clienteWhatsApp'])
+            && request.resource.data.oficinaId is string
+            && request.resource.data.oficinaId != ''
+            && membroOficina(request.resource.data.oficinaId)
+          );
+        allow update, delete: if isAdminPlataforma();
+      }
     }
 
     match /oficinas/{oid}/leads/{leadId} {

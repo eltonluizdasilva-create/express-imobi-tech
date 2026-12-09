@@ -31,12 +31,13 @@ import { db } from '../lib/firebase';
 import {
   collection,
   doc,
+  getDoc,
   onSnapshot,
   query,
   runTransaction,
   serverTimestamp,
-  setDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   FUSO_ATENDIMENTO,
@@ -51,10 +52,20 @@ import { linkEmail, linkWhatsApp, WHATSAPP_SUPORTE_EXIBICAO } from '../lib/conta
 /**
  * Suporte Especialista — Agenda de Consultoria Imobiliária
  * ============================================================================
- * A disponibilidade mora no Firestore, coleção `agenda_consultoria`:
- *   id do documento : `${data}_${horario}`  (ex.: 2026-11-24_20:30)
- *   campos          : data, horario, status ('livre' | 'reservado' | 'ocupado'),
- *                     clienteNome, clienteImobiliaria, clienteWhatsApp, criadoEm
+ * A disponibilidade mora no Firestore, e a reserva é dividida em dois sítios:
+ *
+ *   agenda_consultoria/{data}_{horario}            ← GRADE, leitura pública
+ *     campos: data, horario, status ('livre' | 'reservado' | 'ocupado')
+ *
+ *   agenda_consultoria/{data}_{horario}/contato/atual   ← DADO PESSOAL
+ *     campos: oficinaId, clienteNome, clienteImobiliaria, clienteWhatsApp, criadoEm
+ *     Leitura só para membros da imobiliária que reservou e para o master.
+ *
+ * A grade nunca carrega nome nem WhatsApp: o visitante (sem conta) vê apenas
+ * dia, horário e disponibilidade. Para reservar é preciso ter conta, porque o
+ * contato é gravado com o `oficinaId` da imobiliária do usuário. Quem ainda não
+ * tem conta vê no modal "Crie sua conta para reservar este horário" e o botão
+ * que leva ao cadastro existente (`/cadastro`) — não existe cadastro paralelo.
  *
  * Quem manda no horário é o documento no servidor, não o código:
  *   • sem documento        → livre
@@ -85,6 +96,10 @@ const whatsappValido = (valor) => {
 export default function Especialista({ dadosOficina, dadosImobiliaria, papelLogado, setAbaAtiva }) {
   const dadosAtivos = dadosImobiliaria || dadosOficina;
   const nomeImobi = dadosAtivos?.nome || '';
+  // Imobiliária do usuário logado — entra no contato da reserva, nunca na grade.
+  const oficinaDaReserva = String(
+    dadosAtivos?.oficinaId || dadosAtivos?.id || dadosAtivos?.uid || '',
+  ).trim();
 
   // Só a conta master da plataforma vê o "Modo Gerenciar Agenda".
   const ehAdmin = papelLogado === 'master' || papelLogado === 'admin';
@@ -338,6 +353,9 @@ ${texto}`;
 
     if (form.nome.trim().length < 3) return setErroForm('Informe seu nome completo.');
     if (!whatsappValido(form.whatsapp)) return setErroForm('Informe um WhatsApp válido com DDD.');
+    if (!oficinaDaReserva) {
+      return setErroForm('Crie sua conta para reservar este horário.');
+    }
 
     const horario = reserva;
     const docId = idDocumento(selectedDate, horario);
@@ -345,23 +363,31 @@ ${texto}`;
     setSalvandoHorario(horario);
 
     try {
-      // Transação: se alguém reservou entre o clique e o envio, recusa em vez
-      // de sobrescrever a reserva da outra pessoa.
+      // Uma transação, duas escritas, nesta ordem: contato (dado pessoal) e
+      // só depois a grade pública. Se alguém reservou entre o clique e o
+      // envio, recusa em vez de sobrescrever a reserva da outra pessoa.
       await runTransaction(db, async (tx) => {
-        const referencia = doc(db, COLECAO, docId);
-        const atual = await tx.get(referencia);
+        const referenciaGrade = doc(db, COLECAO, docId);
+        const atual = await tx.get(referenciaGrade);
         const statusAtual = atual.exists() ? atual.data()?.status : 'livre';
         if (statusAtual && statusAtual !== 'livre') {
           throw new Error('HORARIO_INDISPONIVEL');
         }
-        tx.set(referencia, {
-          data: selectedDate,
-          horario,
-          status: 'ocupado',
+
+        // 1) Contato primeiro — mora em `contato/atual`, fora da grade.
+        tx.set(doc(db, COLECAO, docId, 'contato', 'atual'), {
+          oficinaId: oficinaDaReserva,
           clienteNome: form.nome.trim(),
           clienteImobiliaria: form.imobiliaria.trim(),
           clienteWhatsApp: normalizarWhatsApp(form.whatsapp),
           criadoEm: serverTimestamp(),
+        });
+
+        // 2) Grade depois — apenas data, horário e status.
+        tx.set(referenciaGrade, {
+          data: selectedDate,
+          horario,
+          status: 'ocupado',
         });
       });
 
@@ -394,10 +420,18 @@ ${texto}`;
   // ── Administrador bloqueia / libera ───────────────────────────────────────
   const alternarBloqueio = async (horario) => {
     const atual = statusDoHorario(horario);
-    const registro = agenda[horario];
+    const docId = idDocumento(selectedDate, horario);
 
     if (atual === 'ocupado') {
-      const dono = registro?.clienteNome ? ` de ${registro.clienteNome}` : ' por um cliente';
+      // O nome saiu da grade: agora vem do contato, que só o master consegue ler.
+      let nomeCliente = '';
+      try {
+        const contato = await getDoc(doc(db, COLECAO, docId, 'contato', 'atual'));
+        nomeCliente = String(contato.data()?.clienteNome || '').trim();
+      } catch (erro) {
+        console.warn('[agenda_consultoria] contato indisponível para o confirm:', erro);
+      }
+      const dono = nomeCliente ? ` de ${nomeCliente}` : ' por um cliente';
       if (!window.confirm(`Esse horário está reservado${dono}.\n\nDeseja liberar mesmo assim?`)) return;
     }
 
@@ -405,19 +439,17 @@ ${texto}`;
     setSalvandoHorario(horario);
 
     try {
-      await setDoc(
-        doc(db, COLECAO, idDocumento(selectedDate, horario)),
-        {
-          data: selectedDate,
-          horario,
-          status: novoStatus,
-          ...(novoStatus === 'livre'
-            ? { clienteNome: '', clienteImobiliaria: '', clienteWhatsApp: '' }
-            : {}),
-          criadoEm: serverTimestamp(),
-        },
+      // Lote único: contato primeiro (apagado ao liberar) e grade depois.
+      const lote = writeBatch(db);
+      if (novoStatus === 'livre') {
+        lote.delete(doc(db, COLECAO, docId, 'contato', 'atual'));
+      }
+      lote.set(
+        doc(db, COLECAO, docId),
+        { data: selectedDate, horario, status: novoStatus },
         { merge: true },
       );
+      await lote.commit();
     } catch (erro) {
       console.error('[agenda_consultoria] bloqueio falhou:', erro);
       setErroAgenda('Não deu para salvar a alteração. Verifique a conexão e tente de novo.');
@@ -1158,6 +1190,19 @@ ${texto}`;
             </div>
 
             <div className="space-y-3">
+              {oficinaDaReserva ? null : (
+                <div className="rounded-2xl border border-[#10b981]/40 bg-[#10b981]/10 p-4">
+                  <p className="flex items-start gap-2 text-[11px] font-black text-emerald-200">
+                    <Lock size={13} className="mt-0.5 shrink-0" />
+                    Crie sua conta para reservar este horário.
+                  </p>
+                  <p className="mt-1.5 text-[10px] leading-relaxed text-slate-400">
+                    A reserva fica ligada à sua imobiliária: só a sua equipe e o suporte da plataforma
+                    veem o seu nome e WhatsApp. O horário escolhido continua livre até você confirmar.
+                  </p>
+                </div>
+              )}
+
               <label className="block">
                 <span className="mb-1 flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400">
                   <User size={11} /> Seu nome
@@ -1202,18 +1247,29 @@ ${texto}`;
               </p>
             ) : null}
 
-            <button
-              type="button"
-              onClick={confirmarReserva}
-              disabled={Boolean(salvandoHorario)}
-              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#10b981] py-3.5 text-xs font-black uppercase tracking-widest text-slate-950 transition hover:opacity-90 disabled:opacity-60"
-            >
-              {salvandoHorario ? <Loader2 size={14} className="animate-spin" /> : <CalendarCheck size={14} />}
-              {salvandoHorario ? 'Reservando…' : 'Confirmar reserva'}
-            </button>
-            <p className="mt-2 text-center text-[10px] text-slate-500">
-              O horário é bloqueado para outras pessoas assim que você confirmar.
-            </p>
+            {oficinaDaReserva ? (
+              <>
+                <button
+                  type="button"
+                  onClick={confirmarReserva}
+                  disabled={Boolean(salvandoHorario)}
+                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#10b981] py-3.5 text-xs font-black uppercase tracking-widest text-slate-950 transition hover:opacity-90 disabled:opacity-60"
+                >
+                  {salvandoHorario ? <Loader2 size={14} className="animate-spin" /> : <CalendarCheck size={14} />}
+                  {salvandoHorario ? 'Reservando…' : 'Confirmar reserva'}
+                </button>
+                <p className="mt-2 text-center text-[10px] text-slate-500">
+                  O horário é bloqueado para outras pessoas assim que você confirmar.
+                </p>
+              </>
+            ) : (
+              <a
+                href="/cadastro"
+                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#10b981] py-3.5 text-xs font-black uppercase tracking-widest text-slate-950 transition hover:opacity-90"
+              >
+                <User size={14} /> Criar conta grátis
+              </a>
+            )}
           </div>
         </div>
       ) : null}
