@@ -439,7 +439,12 @@ export default function MigracaoWizard({
     setTimeout(() => setCopiadoId(''), 2000);
   }
 
-  /** Fotos do imóvel: baixa do portal → WebP 1280/0.80 → Storage. */
+  /**
+   * Fotos do imóvel: baixa do portal → WebP 1280/0.80 → Storage.
+   * Devolve `{ urls, falhas }`. `falhas` existe porque antes o erro do upload
+   * era engolido pelo catch: o imóvel era gravado sem foto e nada aparecia na
+   * tela de conclusão (D-23.45).
+   */
   async function enviarFotosDoImovel(imovel) {
     const entradas = [
       ...(imovel.fotos || []).map((url) => ({ tipo: 'url', url })),
@@ -447,6 +452,7 @@ export default function MigracaoWizard({
     ].slice(0, MAX_FOTOS_IMOVEL);
 
     const urls = [];
+    const falhas = [];
 
     for (let indice = 0; indice < entradas.length; indice += 1) {
       const entrada = entradas[indice];
@@ -467,12 +473,13 @@ export default function MigracaoWizard({
           indice,
         });
         if (url) urls.push(url);
-      } catch {
+      } catch (falha) {
+        falhas.push(`Foto ${indice + 1}: ${falha?.message || 'falha ao enviar'}`);
         if (entrada.url) urls.push(entrada.url);
       }
     }
 
-    return urls.slice(0, MAX_FOTOS_IMOVEL).filter(Boolean);
+    return { urls: urls.slice(0, MAX_FOTOS_IMOVEL).filter(Boolean), falhas };
   }
 
   async function confirmarImportacao() {
@@ -511,7 +518,8 @@ export default function MigracaoWizard({
     for (const imovel of imoveisSelecionados) {
       setProgresso({ atual: feitos, total, rotulo: `Imóvel ${imovel.titulo}` });
       try {
-        const urls = await enviarFotosDoImovel(imovel);
+        const { urls, falhas } = await enviarFotosDoImovel(imovel);
+        falhas.forEach((falha) => resumo.falhas.push(`Imóvel ${imovel.titulo} — ${falha}`));
         await salvarImovelImportado({
           imobiliariaId: tenantId,
           imovel,

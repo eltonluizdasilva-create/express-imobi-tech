@@ -16,6 +16,13 @@ import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { db, storage } from '../firebase.js';
 import { MAX_FOTOS_IMOVEL } from '../fotosImovel.js';
 import { nomeArquivoWebp } from './fotos.js';
+import {
+  ErroUpload,
+  avisarErroUpload,
+  contentTypeDoUpload,
+  mensagemDoErroUpload,
+  validarArquivoParaUpload,
+} from '../uploadStorage.js';
 
 export const COLECAO_LEADS = 'leads_imobi';
 export const COLECAO_IMOVEIS = 'imoveis_imobi';
@@ -98,15 +105,39 @@ function exigirConta(imobiliariaId) {
   }
 }
 
-/** Sobe uma foto já compactada e devolve a URL pública. */
+/**
+ * Sobe uma foto já compactada e devolve a URL pública.
+ *
+ * D-23.45 — o contentType agora é o REAL do blob (antes era fixado em
+ * 'image/webp', o que mentia quando a compressão devolvia JPEG) e falha não
+ * é mais silenciosa: avisa o usuário e lança `ErroUpload`.
+ */
 export async function enviarFotoWebp({ imobiliariaId, arquivo, codigo, indice = 0 }) {
   exigirConta(imobiliariaId);
   if (!arquivo) return '';
   const nome = nomeArquivoWebp(codigo, indice);
+
+  const problema = validarArquivoParaUpload(arquivo);
+  if (problema) {
+    avisarErroUpload(`Foto ${indice + 1} (${nome}): ${problema}`, { arquivo: nome });
+    throw new ErroUpload(problema, { codigo: 'validacao', arquivo: nome });
+  }
+
   const caminho = `oficinas/${imobiliariaId}/${PASTA_FOTOS}/${Date.now()}-${nome}`;
   const referencia = ref(storage, caminho);
-  await uploadBytes(referencia, arquivo, { contentType: 'image/webp' });
-  return getDownloadURL(referencia);
+
+  try {
+    await uploadBytes(referencia, arquivo, { contentType: contentTypeDoUpload(arquivo) });
+    return await getDownloadURL(referencia);
+  } catch (erro) {
+    const mensagem = mensagemDoErroUpload(erro);
+    avisarErroUpload(`Foto ${indice + 1} do imóvel não subiu: ${mensagem}`, { arquivo: nome, erro });
+    throw new ErroUpload(mensagem, {
+      causa: erro,
+      codigo: erro?.code || 'upload-falhou',
+      arquivo: nome,
+    });
+  }
 }
 
 /** Grava o lead em `leads_imobi` e devolve o id criado. */
