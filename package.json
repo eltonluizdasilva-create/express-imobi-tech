@@ -13,7 +13,9 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "start": "node bot.js",
-    "start:bot": "node bot.js"
+    "start:bot": "node bot.js",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "test:rules": "npx firebase emulators:exec --only firestore,storage --project demo-express-imobi \"node --test tests/storage.rules.test.mjs\""
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
@@ -36,6 +38,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@types/react": "^19.2.5",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",

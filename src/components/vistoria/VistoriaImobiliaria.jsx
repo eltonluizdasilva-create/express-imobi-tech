@@ -471,7 +471,13 @@ ${resumoDivisoesTexto()}`;
       carregarHistorico();
     } catch (erro) {
       console.error('Erro ao guardar vistoria:', erro);
-      alert('Erro ao guardar a vistoria.');
+      // ErroUpload já foi avisado na tela pelo próprio upload; aqui só deixa
+      // explícito que NADA foi gravado (antes a vistoria "salvava" sem fotos).
+      alert(
+        erro?.name === 'ErroUpload'
+          ? `A vistoria NÃO foi guardada. ${erro.message}`
+          : 'Erro ao guardar a vistoria.'
+      );
     } finally {
       setSalvando(false);
     }

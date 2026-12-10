@@ -1,18 +1,39 @@
 rules_version = '2';
 
 /**
- * storage.rules — Express Imobi Tech / Express Auto Tech
+ * storage.rules — Express Imobi Tech / Express Auto Tech (D-23.45)
  * ============================================================================
- * Isolamento por tenant: todo arquivo vive em oficinas/{oficinaId}/...
- * (mesmo padrão já usado por src/components/desmanche/uploadImage.js).
+ * Todo arquivo vive em oficinas/{oficinaId}/... e o acesso é separado em dois
+ * grupos — nada de "qualquer conta logada lê tudo":
  *
- * IMPORTANTE — isolamento fino depende do custom claim `oficinaId`:
- *   Storage Rules NÃO conseguem ler o Firestore, então a associação
- *   usuário -> oficina precisa vir do token. Enquanto o claim não existir,
- *   uploads de crédito ficam bloqueados (fail closed) — o que é intencional.
- *   Já arquivos de módulos existentes (ex.: desmanche) exigem apenas login.
+ *   PÚBLICO (leitura liberada, escrita só de membro)
+ *     oficinas/{oficinaId}/imoveis/**            vitrine + XML dos portais
+ *     oficinas/{oficinaId}/migracao-imoveis/**   fotos de imóveis importados
+ *     oficinas/{oficinaId}/vistorias/**          laudo de vistoria (doc público)
+ *     oficinas/{oficinaId}/desmanche/**          rede de parceiros (desmanche_global)
+ *     oficinas/{oficinaId}/os/**                 /status/{oficinaId}/{osId}
  *
- * Este arquivo NÃO foi publicado. Publicar exige:
+ *   PRIVADO (só membro do tenant)
+ *     oficinas/{oficinaId}/desmanche_doc/**      nota fiscal do leilão
+ *     oficinas/{oficinaId}/credito/**            documentos de crédito (estrito)
+ *     qualquer pasta nova                        privado por padrão
+ *
+ * Membro da oficina — as MESMAS três condições de firestore.rules
+ * (`membroOficina(oid)`):
+ *   1. request.auth.uid == oficinaId              (dono da conta)
+ *   2. usuarios/{uid}.oficinaId == oficinaId      (lido via firestore.get,
+ *                                                 regra cross-service)
+ *   3. token admin == true                        (admin da plataforma)
+ *
+ * Correções em relação à versão anterior:
+ *   • `oficinas/{id}/{allPaths=**}` com `read: if autenticado()` expunha foto
+ *     de vistoria, nota fiscal e (futuro) documento de crédito de QUALQUER
+ *     tenant a QUALQUER conta logada. Agora o padrão é membro.
+ *   • `write` com `tamanhoOk()` também valia para delete, onde request.resource
+ *     não existe → todo delete era negado. Deletes têm regra própria.
+ *   • `tipoPermitido()` continua só no crédito: `image/*` ou `application/pdf`.
+ *
+ * Publicar exige aprovação explícita:
  *   firebase deploy --only storage
  * ============================================================================
  */
@@ -23,37 +44,80 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    /** Claim oficinaId (ou admin da plataforma). */
-    function daOficina(oficinaId) {
+    /**
+     * Admin da plataforma — claim `admin: true` (igual a firestore.rules).
+     * `token.get('admin', false)`: quem NÃO tem o claim não pode gerar
+     * EvaluationException ("Property admin is undefined on object"), que o
+     * emulador registra como warning em toda requisição de membro comum.
+     */
+    function adminPlataforma() {
+      return autenticado() && request.auth.token.get('admin', false) == true;
+    }
+
+    /** Vínculo usuário → tenant, espelhando membroOficina() do Firestore. */
+    function membroOficina(oficinaId) {
       return autenticado() && (
-        request.auth.token.oficinaId == oficinaId ||
-        request.auth.token.admin == true
+        adminPlataforma() ||
+        request.auth.uid == oficinaId ||
+        (
+          firestore.exists(/databases/(default)/documents/usuarios/$(request.auth.uid)) &&
+          firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data.oficinaId == oficinaId
+        )
       );
     }
 
+    /** Crédito: só imagem ou PDF. */
     function tipoPermitido() {
       return request.resource.contentType.matches('image/.*')
           || request.resource.contentType == 'application/pdf';
     }
 
+    /** 12 MB por arquivo — espelha TAMANHO_MAXIMO_UPLOAD em src/lib/uploadStorage.js. */
     function tamanhoOk() {
-      return request.resource.size < 12 * 1024 * 1024; // 12 MB
+      return request.resource.size < 12 * 1024 * 1024;
     }
 
-    /* ---------------- CRÉDITO (novo): isolamento estrito ---------------- */
+    /* ================= CRÉDITO: isolamento estrito ======================== */
     match /oficinas/{oficinaId}/credito/{processoId}/{arquivo} {
-      allow read: if daOficina(oficinaId);
-      allow create, update: if daOficina(oficinaId) && tipoPermitido() && tamanhoOk();
-      allow delete: if daOficina(oficinaId);
+      allow read: if membroOficina(oficinaId);
+      allow create, update: if membroOficina(oficinaId) && tipoPermitido() && tamanhoOk();
+      allow delete: if membroOficina(oficinaId);
+    }
+    // Arquivo direto na raiz de credito/ (sem processo).
+    match /oficinas/{oficinaId}/credito/{arquivo} {
+      allow read: if membroOficina(oficinaId);
+      allow create, update: if membroOficina(oficinaId) && tipoPermitido() && tamanhoOk();
+      allow delete: if membroOficina(oficinaId);
     }
 
-    /* ---------------- Módulos existentes (fotos, laudos, desmanche) ------ */
-    match /oficinas/{oficinaId}/{allPaths=**} {
-      allow read: if autenticado();
-      allow write: if autenticado() && tamanhoOk();
+    /* ============ PÚBLICO: mídia que página pública já renderiza ========== */
+    match /oficinas/{oficinaId}/imoveis/{allPaths=**} {
+      allow read: if true;
+    }
+    match /oficinas/{oficinaId}/migracao-imoveis/{allPaths=**} {
+      allow read: if true;
+    }
+    match /oficinas/{oficinaId}/vistorias/{allPaths=**} {
+      allow read: if true;
+    }
+    match /oficinas/{oficinaId}/desmanche/{allPaths=**} {
+      allow read: if true;
+    }
+    match /oficinas/{oficinaId}/os/{allPaths=**} {
+      allow read: if true;
     }
 
-    /* ---------------- Nada fora de oficinas/ ----------------------------- */
+    /* ========== PRIVADO: resto do tenant, membro apenas ================== */
+    // `credito` fica fora deste bloco (tem regra própria, mais restritiva):
+    // as regras somam permissões, então um `allow write` genérico aqui
+    // reabriria o crédito sem `tipoPermitido()`.
+    match /oficinas/{oficinaId}/{pasta}/{allPaths=**} {
+      allow read: if pasta != 'credito' && membroOficina(oficinaId);
+      allow create, update: if pasta != 'credito' && membroOficina(oficinaId) && tamanhoOk();
+      allow delete: if pasta != 'credito' && membroOficina(oficinaId);
+    }
+
+    /* =============== Nada fora de oficinas/ ============================== */
     match /{allPaths=**} {
       allow read, write: if false;
     }
