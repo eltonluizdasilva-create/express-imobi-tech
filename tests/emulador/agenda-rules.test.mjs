@@ -46,6 +46,16 @@ const IMOB_B = 'imob-beta';
 const UID_A = 'uid-corretor-alpha';
 const UID_B = 'uid-corretor-beta';
 const UID_MASTER = 'uid-master-plataforma';
+/** Conta comum sem claim `admin`: não pode herdar poder de master. */
+const UID_SEM_CLAIM = 'uid-corretor-sem-claim';
+
+/**
+ * Subcoleção usada para provar a D-23.42: `oficinas/{oid}/leads/{leadId}` tem
+ * `read, update, delete` guardados SÓ por `membroOficina(oid)` — sem atalho
+ * próprio para admin —, então ela isola a linha `isAdminPlataforma() ||`.
+ */
+const LEAD_A = 'lead-alpha';
+const LEAD_B = 'lead-beta';
 
 const CONTATO_DA_RESERVA = {
   oficinaId: IMOB_A,
@@ -80,6 +90,18 @@ beforeEach(async () => {
     const db = firestoreDe(contexto);
     await setDoc(doc(db, 'usuarios', UID_A), { oficinaId: IMOB_A, papel: 'corretor' });
     await setDoc(doc(db, 'usuarios', UID_B), { oficinaId: IMOB_B, papel: 'corretor' });
+    await setDoc(doc(db, 'usuarios', UID_SEM_CLAIM), { oficinaId: IMOB_B, papel: 'corretor' });
+    // Leads: dado de tenant que depende de membroOficina (D-23.42).
+    await setDoc(doc(db, 'oficinas', IMOB_A, 'leads', LEAD_A), {
+      nome: 'Cliente Alpha',
+      telefone: '34999990000',
+      estagio: 'Novo Lead',
+    });
+    await setDoc(doc(db, 'oficinas', IMOB_B, 'leads', LEAD_B), {
+      nome: 'Cliente Beta',
+      telefone: '34999990001',
+      estagio: 'Novo Lead',
+    });
     await setDoc(doc(db, 'agenda_consultoria', `${DATA}_${HORARIO}`), {
       data: DATA,
       horario: HORARIO,
@@ -274,4 +296,57 @@ test('contato não é alterado nem apagado por membro comum; o master apaga', as
 
   const master = firestoreDe(ambiente.authenticatedContext(UID_MASTER, { admin: true }));
   await assertSucceeds(deleteDoc(doc(master, CONTATO)));
+});
+
+// ── D-23.42: o master da plataforma é membro de qualquer imobiliária ───────
+// Prova direta da linha `isAdminPlataforma() ||` em `membroOficina(oid)`, numa
+// subcoleção que NÃO tem atalho próprio para admin: `oficinas/{oid}/leads`.
+
+test('D-23.42: master (claim admin) lê o leads de outra imobiliária', async () => {
+  const db = firestoreDe(ambiente.authenticatedContext(UID_MASTER, { admin: true }));
+  const lead = await assertSucceeds(getDoc(doc(db, 'oficinas', IMOB_A, 'leads', LEAD_A)));
+  assert.equal(lead.data().nome, 'Cliente Alpha');
+});
+
+test('D-23.42: master (claim admin) lê o leads de uma segunda imobiliária', async () => {
+  const db = firestoreDe(ambiente.authenticatedContext(UID_MASTER, { admin: true }));
+  const lead = await assertSucceeds(getDoc(doc(db, 'oficinas', IMOB_B, 'leads', LEAD_B)));
+  assert.equal(lead.data().nome, 'Cliente Beta');
+});
+
+test('D-23.42: membro comum de OUTRA imobiliária continua sem ler o leads', async () => {
+  const db = firestoreDe(ambiente.authenticatedContext(UID_B));
+  await assertFails(getDoc(doc(db, 'oficinas', IMOB_A, 'leads', LEAD_A)));
+});
+
+test('D-23.42: conta sem claim admin não vira master', async () => {
+  const db = firestoreDe(ambiente.authenticatedContext(UID_SEM_CLAIM, { admin: false }));
+  // A conta funciona normalmente no próprio tenant…
+  await assertSucceeds(getDoc(doc(db, 'oficinas', IMOB_B, 'leads', LEAD_B)));
+  // …e segue barrada no tenant vizinho: não herdou poder de master.
+  await assertFails(getDoc(doc(db, 'oficinas', IMOB_A, 'leads', LEAD_A)));
+});
+
+test('D-23.42: escrita do master passa em membroOficina e em ehGestor (regra intacta)', async () => {
+  const master = firestoreDe(ambiente.authenticatedContext(UID_MASTER, { admin: true }));
+
+  // leads: `update` é guardado por membroOficina(oid) → o master escreve.
+  await assertSucceeds(
+    updateDoc(doc(master, 'oficinas', IMOB_A, 'leads', LEAD_A), { estagio: 'Qualificado IA' }),
+  );
+
+  // notas_fiscais_imobi: `write` é guardado por ehGestor(oid), que já admitia
+  // isAdminPlataforma() — o master passa sem alteração nenhuma na regra.
+  await assertSucceeds(
+    setDoc(doc(master, 'oficinas', IMOB_A, 'notas_fiscais_imobi', 'nf-alpha'), { id: 'nf-alpha' }),
+  );
+});
+
+test('D-23.42: ehGestor continua barrando quem não é gestão do tenant', async () => {
+  // Corretor do próprio tenant: é membro (membroOficina), mas não é gestor.
+  const corretor = firestoreDe(ambiente.authenticatedContext(UID_A));
+  await assertSucceeds(getDoc(doc(corretor, 'oficinas', IMOB_A, 'leads', LEAD_A)));
+  await assertFails(
+    setDoc(doc(corretor, 'oficinas', IMOB_A, 'notas_fiscais_imobi', 'nf-beta'), { id: 'nf-beta' }),
+  );
 });

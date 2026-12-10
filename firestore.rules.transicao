@@ -43,9 +43,16 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.get('oficinaId', '');
     }
 
+    // Membro do tenant. D-23.42 — o administrador da plataforma é tratado como
+    // membro de QUALQUER tenant: é o único jeito de ele abrir o painel dentro da
+    // conta de um cliente (Pólen, imóveis, configurações) pelo app. A escrita
+    // continua limitada por `ehGestor(oid)`, e os campos comerciais (plano,
+    // isPro, créditos…) seguem intocáveis pelo cliente — só a Cloud Function
+    // `ativarPlano` grava plano, com Admin SDK.
     function membroOficina(oid) {
       return authed() && (
-        request.auth.uid == oid
+        isAdminPlataforma()
+        || request.auth.uid == oid
         || (temDocUsuario() && oficinaDoUsuario() == oid)
         || exists(/databases/$(database)/documents/oficinas/$(oid)/equipe/$(request.auth.uid))
       );
