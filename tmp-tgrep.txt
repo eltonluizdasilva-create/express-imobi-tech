@@ -1,0 +1,2 @@
+﻿navegacao-time-ia.test.mjs:108: /'border-emerald-500\/30 bg-\[#060a10\] text-slate-200 hover:border-emerald-500\/60 hover:bg-\[#0b121b\]'/,
+ui-shell.test.mjs:11: const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');

@@ -1,0 +1,21 @@
+﻿70: | D-22.01 | **Faixas do painel e desacoplamento comercial Sofia WhatsA
+112: | D-23.29 | **(2026-11-26) Redesign Tecnológico e Modo Claro de Alto C
+126: | D-23.29 | **(2026-11-26) Redesign Tecnológico e Modo Claro de Alto C
+142: | D-23.29 | **(2026-11-26) Redesign Tecnológico e Modo Claro de Alto C
+160: | D-23.29 | **(2026-11-26) Redesign Tecnológico e Modo Claro de Alto C
+175: | D-23.29 | **(2026-11-26) Redesign Tecnológico e Modo Claro de Alto C
+189: | D-23.29 | **(2026-11-26) Redesign Tecnológico e Modo Claro de Alto C
+201: | D-23.29 | **(2026-11-26) Redesign Tecnológico e Modo Claro de Alto C
+14: ## 2026-11-23 — Decisão registrada
+62: ## 2026-11-22 — Decisão registrada
+74: ## 2026-11-21 — Decisão registrada
+92: ## 2026-11-20 — Decisão registrada
+108: ## 2026-11-20 — Foco em receita na operação interna
+122: ## 2026-11-20 — Operação interna ativada (7 agentes + 3 skills)
+138: ## 2026-11-20 — Company Brain e prospecção sem Google
+156: ## 2026-11-19 — Marca, site institucional e landing comercial
+171: ## 2026-11-18 — Planos, portais e onboarding
+185: ## 2026-11-17 — Segurança e Firestore
+197: ## 2026-11-16 e anteriores
+211: ## Decisões que caíram
+226: ## Pendências abertas

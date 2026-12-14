@@ -32,8 +32,10 @@ import { db } from '../../lib/firebase';
 import SimuladorPolen from '../imobi/SimuladorPolen';
 import { linkWhatsApp } from '../../lib/contato';
 import {
-  HUBNER_POLEN_CONFIG,
+  DEFAULT_POLEN_PRESET_ID,
   OPCOES_RESPONDER_AUDIO,
+  POLEN_PRESET_OPTIONS,
+  POLEN_PRESETS,
   normalizarPolenConfig,
 } from '../../data/polenPresets';
 
@@ -59,6 +61,8 @@ export default function SofiaWhatsAppTab({
   leads = [],
 }) {
   const oficinaEfetivaId = oficinaIdProp || dadosOficina?.id || dadosOficina?.oficinaId || dadosOficina?.uid || '';
+  const presetEnv = import.meta.env?.VITE_POLEN_PRESET;
+  const presetInicialId = POLEN_PRESETS[presetEnv] ? presetEnv : DEFAULT_POLEN_PRESET_ID;
 
   const [cenarioAtivo, setCenarioAtivo] = useState('madrugada');
   const [visaoAtiva, setVisaoAtiva] = useState(() => {
@@ -84,8 +88,14 @@ export default function SofiaWhatsAppTab({
 
   // Estado da Arquitetura Híbrida (`polenConfig`)
   const [polenConfig, setPolenConfig] = useState(() =>
-    normalizarPolenConfig(dadosOficina?.polenConfig || {}, dadosOficina),
+    normalizarPolenConfig(
+      dadosOficina?.polenConfig ||
+        POLEN_PRESETS[presetInicialId] ||
+        POLEN_PRESETS[DEFAULT_POLEN_PRESET_ID],
+      dadosOficina,
+    ),
   );
+  const [presetSelecionado, setPresetSelecionado] = useState(presetInicialId);
   const [diferenciaisTexto, setDiferenciaisTexto] = useState(() =>
     (normalizarPolenConfig(dadosOficina?.polenConfig || {}, dadosOficina).campanhaAtiva.diferenciais || []).join('\n'),
   );
@@ -125,6 +135,7 @@ export default function SofiaWhatsAppTab({
         if (bruto) {
           const norm = normalizarPolenConfig(bruto, dadosOf || dadosOficina);
           setPolenConfig(norm);
+          setPresetSelecionado(norm.presetId);
           setDiferenciaisTexto((norm.campanhaAtiva.diferenciais || []).join('\n'));
         }
       } catch (err) {
@@ -135,14 +146,20 @@ export default function SofiaWhatsAppTab({
     return () => {
       ativo = false;
     };
-  }, [oficinaEfetivaId]);
+  }, [dadosOficina, oficinaEfetivaId]);
 
   const atualizarImobiliaria = (campo, valor) => {
     edicaoLocalRef.current = true;
     setPolenConfig((prev) => ({
       ...prev,
+      ...(campo === 'nome' ? { nomeEmpresa: valor } : {}),
       imobiliaria: { ...prev.imobiliaria, [campo]: valor },
     }));
+  };
+
+  const atualizarNomeAssistente = (valor) => {
+    edicaoLocalRef.current = true;
+    setPolenConfig((prev) => ({ ...prev, nomeAssistente: valor }));
   };
 
   const atualizarCampanha = (campo, valor) => {
@@ -161,11 +178,21 @@ export default function SofiaWhatsAppTab({
     }));
   };
 
-  const carregarPresetHubner = () => {
-    const preset = normalizarPolenConfig(HUBNER_POLEN_CONFIG);
+  const carregarPreset = (presetId) => {
+    const configPreset = POLEN_PRESETS[presetId];
+    if (!configPreset) {
+      setErroConfig(`Preset Pólen desconhecido: ${presetId}`);
+      return;
+    }
+    const preset = normalizarPolenConfig(configPreset);
+    setPresetSelecionado(presetId);
     setPolenConfig(preset);
     setDiferenciaisTexto(preset.campanhaAtiva.diferenciais.join('\n'));
-    setFeedbackConfig('Preset piloto da Hubner Imóveis (Realiza Construtora - Araguari/MG) carregado! Teste abaixo no simulador ou clique em Salvar.');
+    setFeedbackConfig(
+      presetId === 'hubner_imoveis'
+        ? 'Preset piloto da Hubner Imóveis carregado. Revise e salve para aplicar.'
+        : 'Preset imobiliário padrão carregado. Personalize os dados da imobiliária e salve para aplicar.',
+    );
     setErroConfig('');
     setTimeout(() => setFeedbackConfig(''), 7000);
   };
@@ -486,7 +513,7 @@ export default function SofiaWhatsAppTab({
                   </div>
                   <div>
                     <h4 data-escuro="titulo" className="whatsapp-barra-titulo text-xs font-black text-white leading-tight">
-                      IA Pólen · {polenConfig.imobiliaria?.nome || 'Imobiliária'}
+                      IA {polenConfig.nomeAssistente || 'Pólen'} · {polenConfig.nomeEmpresa || polenConfig.imobiliaria?.nome || 'Imobiliária'}
                     </h4>
                     <span className="whatsapp-barra-status text-[9.5px] text-emerald-200 block">online às {cenario.horario}</span>
                   </div>
@@ -616,13 +643,23 @@ export default function SofiaWhatsAppTab({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                aria-label="Preset da Pólen"
+                value={presetSelecionado}
+                onChange={(e) => setPresetSelecionado(e.target.value)}
+                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs font-bold text-slate-100"
+              >
+                {POLEN_PRESET_OPTIONS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>{preset.label}</option>
+                ))}
+              </select>
               <button
                 type="button"
-                onClick={carregarPresetHubner}
+                onClick={() => carregarPreset(presetSelecionado)}
                 className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 px-4 py-2.5 text-xs font-black uppercase tracking-wider text-[#10b981] transition cursor-pointer"
               >
                 <Rocket size={14} />
-                Carregar Preset Hubner Imóveis
+                Aplicar Preset
               </button>
 
               <button
@@ -719,6 +756,20 @@ export default function SofiaWhatsAppTab({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="polen-label-externo block text-[11px] font-black uppercase text-slate-700 mb-1.5">
+                    Nome da Assistente
+                  </label>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    data-bloco-escuro="true"
+                    value={polenConfig.nomeAssistente}
+                    onChange={(e) => atualizarNomeAssistente(e.target.value)}
+                    placeholder="Pólen"
+                    className={CLASSE_INPUT_ESCURO}
+                  />
+                </div>
                 <div>
                   <label className="polen-label-externo block text-[11px] font-black uppercase text-slate-700 mb-1.5">
                     Nome da Imobiliária
@@ -1061,7 +1112,7 @@ export default function SofiaWhatsAppTab({
                 Teste em Tempo Real da Configuração Acima
               </span>
               <h3 className="text-lg font-black text-white">
-                Valide o Fluxo da Pólen ({polenConfigSimulador.imobiliaria.nome || 'Imobiliária'})
+                Valide o Fluxo da Pólen ({polenConfigSimulador.nomeEmpresa || polenConfigSimulador.imobiliaria.nome || 'Imobiliária'})
               </h3>
               <p className="polen-subtitulo-externo text-xs text-slate-600">
                 Converse abaixo para validar em tempo real os diferenciais da campanha, a coleta do nome completo e o resumo de transbordo.
@@ -1069,7 +1120,7 @@ export default function SofiaWhatsAppTab({
             </div>
             <SimuladorPolen
               catalogoImoveis={catalogoImoveis}
-              nomeImobiliaria={polenConfigSimulador.imobiliaria.nome || dadosOficina?.nome || 'Sua Imobiliária'}
+              nomeImobiliaria={polenConfigSimulador.nomeEmpresa || polenConfigSimulador.imobiliaria.nome || dadosOficina?.nome || 'Sua Imobiliária'}
               nomeCorretor={dadosOficina?.nomeResponsavel || 'Corretor'}
               polenConfig={polenConfigSimulador}
               liberado={liberado}
@@ -1292,7 +1343,7 @@ export default function SofiaWhatsAppTab({
 
             <SimuladorPolen
               catalogoImoveis={catalogoImoveis}
-              nomeImobiliaria={polenConfigSimulador.imobiliaria.nome || dadosOficina?.nome || 'Sua Imobiliária'}
+              nomeImobiliaria={polenConfigSimulador.nomeEmpresa || polenConfigSimulador.imobiliaria.nome || dadosOficina?.nome || 'Sua Imobiliária'}
               nomeCorretor={dadosOficina?.nomeResponsavel || 'Corretor'}
               polenConfig={polenConfigSimulador}
               liberado={liberado}

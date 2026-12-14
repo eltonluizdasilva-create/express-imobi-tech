@@ -12,8 +12,8 @@
  *        - `"${nomeCompleto}" (LinkedIn OR Instagram OR empresa)`
  *   3. Fallback seguro caso `GOOGLE_SEARCH_API_KEY` ou `GOOGLE_SEARCH_CX` não
  *      estejam configuradas no ambiente (nunca quebra nem atrasa o WhatsApp).
- *   4. Uso estritamente interno para o dossiê do corretor (`enrichmentProfile`
- *      e `handoffSummary`) — jamais exposto ao cliente final.
+ *   4. Uso estritamente interno para o dossiê do corretor (`enrichmentProfile`,
+ *      `resumoPolen.dossiePublico` e `handoffSummary`) — jamais exposto ao cliente.
  * ============================================================================
  */
 
@@ -22,6 +22,7 @@ import { gerarHandoffSummary, linhaSegura } from '../agent/sofiaPrompt.js';
 
 const GOOGLE_CSE_URL = 'https://www.googleapis.com/customsearch/v1';
 const TIMEOUT_GOOGLE_MS = 8000;
+const ENV_DEFAULT = import.meta.env || globalThis.process?.env || {};
 
 const NIVEIS_CONFIANCA_VALIDOS = new Set(['alto', 'medio', 'baixo']);
 
@@ -30,7 +31,7 @@ function limparChaveEnv(valor) {
   return String(valor).trim().replace(/^["']|["']$/g, '').trim();
 }
 
-export function lerConfigGoogleSearch(env = process.env) {
+export function lerConfigGoogleSearch(env = ENV_DEFAULT) {
   const apiKey = limparChaveEnv(env?.GOOGLE_SEARCH_API_KEY);
   const cx = limparChaveEnv(env?.GOOGLE_SEARCH_CX || env?.GOOGLE_CSE_ID);
   return {
@@ -132,7 +133,7 @@ export async function sintetizarSnippetsComDeepSeek({
   cidade = '',
   resultados = [],
   chamarIA,
-  env = process.env,
+  env = ENV_DEFAULT,
   fetchImpl = globalThis.fetch,
 } = {}) {
   const linksUnicos = [...new Set(resultados.map((r) => r.link).filter(Boolean))].slice(0, 5);
@@ -233,7 +234,7 @@ export async function enriquecerPerfilLeadGoogle({
   nomeCompleto,
   cidade = '',
   polenConfig = null,
-  env = process.env,
+  env = ENV_DEFAULT,
   fetchImpl = globalThis.fetch,
   chamarIA = null,
 } = {}) {
@@ -305,20 +306,20 @@ export async function enriquecerPerfilLeadGoogle({
 }
 
 /**
- * Dispara o enriquecimento em background (fire-and-forget seguro), salvando
- * `enrichmentProfile` e atualizando o `handoffSummary` em
- * `oficinas/{oficinaId}/leads_imobi/{leadId}`.
+ * Dispara o enriquecimento em background (fire-and-forget seguro), salvando o
+ * dossiê também em `resumoPolen.dossiePublico`.
  */
 export async function executarEnriquecimentoBackground({
   oficinaId,
   leadId,
   leadData = {},
+  resumoPolen = null,
   telefone = '',
   polenConfig = null,
   atualizarDocFn,
   criarEventoFn = null,
   chamarIA = null,
-  env = process.env,
+  env = ENV_DEFAULT,
   fetchImpl = globalThis.fetch,
 } = {}) {
   if (!oficinaId || !leadId || typeof atualizarDocFn !== 'function') {
@@ -347,10 +348,36 @@ export async function executarEnriquecimentoBackground({
     polenConfig,
     enrichmentProfile: resultado.enrichmentProfile,
   });
+  const resumoPolenAtualizado = {
+    ...(resumoPolen && typeof resumoPolen === 'object' ? resumoPolen : {}),
+    nomeCompleto:
+      resumoPolen?.nomeCompleto ||
+      leadData?.nomeCompleto ||
+      '',
+    objetivo:
+      resumoPolen?.objetivo ||
+      leadData?.objetivo ||
+      '',
+    perfil:
+      resumoPolen?.perfil ||
+      leadData?.perfil ||
+      leadData?.mentalidade ||
+      '',
+    regiao:
+      resumoPolen?.regiao ||
+      leadData?.bairro ||
+      cidade ||
+      '',
+    resumo:
+      resumoPolen?.resumo ||
+      handoffSummaryAtualizado,
+    dossiePublico: resultado.enrichmentProfile,
+  };
 
   await atualizarDocFn(`oficinas/${oficinaId}/leads_imobi/${leadId}`, {
     enrichmentProfile: resultado.enrichmentProfile,
     handoffSummary: handoffSummaryAtualizado,
+    resumoPolen: resumoPolenAtualizado,
   });
 
   if (typeof criarEventoFn === 'function') {

@@ -32,14 +32,11 @@ import {
   DIGITANDO_SEGUNDO_BALAO_MS,
   LEITURA_ONLINE_POLEN_MS,
   PAUSA_ONLINE_ENTRE_BALOES_MS,
-  SUGESTOES_POR_ETAPA,
   quebrarEmBaloesWhatsApp,
   resolverSugestoesContextuais,
 } from '../../agent/sofiaPrompt';
 import { obterRespostaRapida0Tokens } from '../../data/cerebroPolen';
 import { LIMITE_DEMO, podeUsarDemo, registrarUsoDemo, restantesDemo } from '../../lib/limiteDemo';
-
-export { SUGESTOES_POR_ETAPA, resolverSugestoesContextuais };
 
 /** Saudação fixa: é a única frase do fio que não vem da IA. */
 export const SAUDACAO_POLEN_SIMULACAO =
@@ -59,9 +56,12 @@ function horaAgora() {
 const historicoInicial = (polenConfig) => {
   const campAtiva = polenConfig?.campanhaAtiva?.ativa && polenConfig?.campanhaAtiva?.nome;
   const nomeImob = polenConfig?.imobiliaria?.nome;
+  const nomeAssistente = polenConfig?.nomeAssistente || 'Pólen';
   const saudacao = campAtiva
-    ? `Olá! Sou a Pólen, secretária 24h da ${nomeImob || 'sua imobiliária'}. Campanha ativa detectada: "${polenConfig.campanhaAtiva.nome}". Teste como comprador perguntando sobre o lançamento, MCMV ou imóveis da carteira!`
-    : SAUDACAO_POLEN_SIMULACAO;
+    ? `Olá! Sou ${nomeAssistente}, secretária 24h da ${nomeImob || 'sua imobiliária'}. Campanha ativa detectada: "${polenConfig.campanhaAtiva.nome}". Teste como comprador perguntando sobre o lançamento, MCMV ou imóveis da carteira!`
+    : nomeAssistente === 'Pólen'
+      ? SAUDACAO_POLEN_SIMULACAO
+      : SAUDACAO_POLEN_SIMULACAO.replaceAll('Pólen', nomeAssistente);
   return [{ autor: 'ia', texto: saudacao, hora: horaAgora() }];
 };
 
@@ -339,6 +339,13 @@ export default function SimuladorPolen({
         setGatilho(descreverHandoff(resultado.gatilho));
         setUltimoRetorno({
           leadData: resultado.leadData || null,
+          resumoPolen: resultado.resumoPolen || {
+            nomeCompleto: resultado.leadData?.nomeCompleto || '',
+            objetivo: resultado.leadData?.objetivo || '',
+            perfil: resultado.leadData?.perfil || resultado.leadData?.mentalidade || '',
+            regiao: resultado.leadData?.bairro || '',
+            dossiePublico: null,
+          },
           shouldHandoff: Boolean(resultado.shouldHandoff),
           handoffSummary: resultado.handoffSummary || '',
           provider: resultado.provider || '',
@@ -515,7 +522,7 @@ export default function SimuladorPolen({
           </div>
           <div className="min-w-0 flex-1">
             <h5 className="whatsapp-barra-titulo truncate text-xs font-bold text-white">
-              IA Pólen · {polenConfig?.imobiliaria?.nome || '24h'}
+              IA {polenConfig?.nomeAssistente || 'Pólen'} · {polenConfig?.nomeEmpresa || polenConfig?.imobiliaria?.nome || '24h'}
             </h5>
             <span
               className={
@@ -728,6 +735,15 @@ export default function SimuladorPolen({
             >
               {ultimoRetorno.handoffSummary}
             </pre>
+          )}
+          {ultimoRetorno.shouldHandoff && ultimoRetorno.resumoPolen && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-2.5 text-[10px] text-slate-100 space-y-1">
+              <strong className="text-[#10b981]">Resumo Pólen para o corretor</strong>
+              <p>Nome: {ultimoRetorno.resumoPolen.nomeCompleto || '—'}</p>
+              <p>Objetivo: {ultimoRetorno.resumoPolen.objetivo || '—'} · Perfil: {ultimoRetorno.resumoPolen.perfil || '—'}</p>
+              <p>Região: {ultimoRetorno.resumoPolen.regiao || '—'}</p>
+              <p>Dossiê público: {ultimoRetorno.resumoPolen.dossiePublico?.resumoParaCorretor || 'Aguardando enriquecimento público.'}</p>
+            </div>
           )}
         </div>
       )}

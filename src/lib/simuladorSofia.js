@@ -6,9 +6,11 @@
  *   2. quando `polenConfig.campanhaAtiva.ativa === true` (cenário de
  *      pré-lançamento sem tabela oficial, ex.: Realiza Construtora / Hubner),
  *      o simulador permite chamar a IA mesmo com `catalogoImoveis` vazio;
- *   3. o prompt/payload é o mesmo do WhatsApp (`src/agent/sofiaPrompt.js`) em
+ *   3. uma base local confirmada ativa também habilita o simulador, mesmo sem
+ *      imóveis cadastrados ou campanha;
+ *   4. o prompt/payload é o mesmo do WhatsApp (`src/agent/sofiaPrompt.js`) em
  *      `modo: 'simulacao'`, com suporte a `provider: 'deepseek'` e fallback;
- *   4. devolvemos o `text` limpo + `gatilho` + `leadData`, `shouldHandoff` e
+ *   5. devolvemos o `text` limpo + `gatilho` + `leadData`, `shouldHandoff` e
  *      `handoffSummary`.
  * ============================================================================
  */
@@ -179,8 +181,14 @@ export async function responderSofiaSimulacao({
   const cadastrados = (Array.isArray(catalogoImoveis) ? catalogoImoveis : []).filter(Boolean);
   const catalogo = filtrarCatalogoDisponivel(cadastrados);
   const campanhaAtiva = Boolean(polenConfig?.campanhaAtiva?.ativa);
+  const baseLocal = polenConfig?.baseLocalConfirmada;
+  const baseLocalAtiva = Boolean(
+    baseLocal?.ativa &&
+    ((Array.isArray(baseLocal.empreendimentos) && baseLocal.empreendimentos.length > 0) ||
+      (Array.isArray(baseLocal.diferenciais) && baseLocal.diferenciais.length > 0)),
+  );
 
-  if (!catalogo.length && !campanhaAtiva) {
+  if (!catalogo.length && !campanhaAtiva && !baseLocalAtiva) {
     return cadastrados.length
       ? { ok: false, codigo: 'sem_disponiveis', erro: AVISO_SEM_DISPONIVEIS }
       : { ok: false, codigo: 'catalogo_vazio', erro: AVISO_CATALOGO_VAZIO };

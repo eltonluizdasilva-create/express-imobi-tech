@@ -177,7 +177,7 @@ ok('getPeriodoDiaBrasilia calcula Bom dia, Boa tarde e Boa noite em America/Sao_
 
 ok('montarPromptSofia injeta {{periodo_dia}} dinâmico e garante persona Pólen', () => {
   const prompt = montarPromptSofia({ periodoDia: 'Boa tarde', nomeImobiliaria: 'Imobiliária Modelo' });
-  assert.match(prompt, /Você é a Pólen/);
+  assert.match(prompt, /Você é Pólen/);
   assert.match(prompt, /Nunca se apresente como Sofia/);
   assert.match(prompt, /Boa tarde! Sou a Pólen/);
   assert.match(prompt, /Período do dia atual: Boa tarde/);

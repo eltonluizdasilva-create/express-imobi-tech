@@ -5,6 +5,16 @@
  * (Core Geral + Camada Específica por tenant em `oficinas/{oficinaId}`).
  * ============================================================================
  */
+import {
+  DEFAULT_POLEN_PRESET_ID,
+  POLEN_PRESET_PADRAO,
+  POLEN_PRESETS_PADRAO,
+} from '../config/polenPresets.js';
+
+export {
+  DEFAULT_POLEN_PRESET_ID,
+  POLEN_PRESET_OPTIONS,
+} from '../config/polenPresets.js';
 
 export const OPCOES_RESPONDER_AUDIO = Object.freeze([
   'nunca',
@@ -14,47 +24,16 @@ export const OPCOES_RESPONDER_AUDIO = Object.freeze([
 
 export const DEFAULT_NOME_ASSISTENTE = 'Pólen';
 export const TETO_MCMV_RENDA_BRUTA = 8600;
+export const NOME_PLATAFORMA = 'Express Imobi Tech';
+export const NOME_IMOBILIARIA_PENDENTE = 'Sua Imobiliária';
 
-export const DEFAULT_POLEN_CONFIG = Object.freeze({
-  ativa: true,
-  nomeAssistente: DEFAULT_NOME_ASSISTENTE,
-  provider: 'deepseek',
-  imobiliaria: {
-    nome: '',
-    cidade: '',
-    endereco: '',
-    cnpj: '',
-    site: '',
-    whatsappTransbordo: '',
-    whatsappSecundario: '',
-    horarioHumano: 'Segunda a sexta das 08h às 18h, sábado das 08h às 12h',
-    tomDeVoz:
-      'Acolhedor, próximo, direto e consultivo (mensagens curtas de WhatsApp sem textão)',
-  },
-  campanhaAtiva: {
-    id: 'CAMPANHA_VIP',
-    ativa: false,
-    nome: '',
-    construtora: '',
-    status: '',
-    bairro: '',
-    descricaoSensorial: '',
-    fotos: [],
-    linkLocalizacao: '',
-    diferenciais: [],
-    regraPreco: '',
-  },
-  recursos: {
-    consultarHistoricoCrm: true,
-    enriquecimentoGoogle: false,
-    transcreverAudioRecebido: false,
-    responderComAudio: 'nunca',
-  },
-});
+export const DEFAULT_POLEN_CONFIG = POLEN_PRESET_PADRAO;
 
 export const HUBNER_OFICINA_ID = 'hubner_imoveis';
 
 export const HUBNER_POLEN_CONFIG = Object.freeze({
+  presetId: 'hubner_imoveis',
+  nomeEmpresa: 'Hubner Imóveis',
   ativa: true,
   nomeAssistente: DEFAULT_NOME_ASSISTENTE,
   provider: 'deepseek',
@@ -102,6 +81,11 @@ export const HUBNER_POLEN_CONFIG = Object.freeze({
   },
 });
 
+export const POLEN_PRESETS = Object.freeze({
+  ...POLEN_PRESETS_PADRAO,
+  hubner_imoveis: HUBNER_POLEN_CONFIG,
+});
+
 /** Limpa links colados em formato Markdown `[https://...](https://...)`. */
 export function limparUrlMarkdown(valor) {
   const texto = String(valor ?? '').trim();
@@ -139,7 +123,13 @@ export function normalizarPolenConfig(bruto = {}, dadosImobiliariaFallback = {})
   const src = bruto && typeof bruto === 'object' ? bruto : {};
   const imobSrc = src.imobiliaria && typeof src.imobiliaria === 'object' ? src.imobiliaria : {};
   const campSrc = src.campanhaAtiva && typeof src.campanhaAtiva === 'object' ? src.campanhaAtiva : {};
+  const localSrc = src.baseLocalConfirmada && typeof src.baseLocalConfirmada === 'object'
+    ? src.baseLocalConfirmada
+    : {};
   const recSrc = src.recursos && typeof src.recursos === 'object' ? src.recursos : {};
+  const regrasSrc = src.regrasAtendimento && typeof src.regrasAtendimento === 'object'
+    ? src.regrasAtendimento
+    : {};
 
   const fb = dadosImobiliariaFallback && typeof dadosImobiliariaFallback === 'object'
     ? dadosImobiliariaFallback
@@ -159,6 +149,29 @@ export function normalizarPolenConfig(bruto = {}, dadosImobiliariaFallback = {})
     .map((d) => String(d ?? '').trim())
     .filter(Boolean)
     .slice(0, 20);
+  const diferenciaisLocais = (Array.isArray(localSrc.diferenciais)
+    ? localSrc.diferenciais
+    : typeof localSrc.diferenciais === 'string'
+      ? localSrc.diferenciais.split(/\r?\n/)
+      : [])
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean)
+    .slice(0, 20);
+  const empreendimentosLocais = (Array.isArray(localSrc.empreendimentos)
+    ? localSrc.empreendimentos
+    : [])
+    .slice(0, 20)
+    .map((item) => {
+      if (typeof item === 'string') return { nome: item.trim() };
+      if (!item || typeof item !== 'object') return null;
+      return {
+        nome: textoLimpo(item.nome || item.titulo, ''),
+        bairro: textoLimpo(item.bairro, ''),
+        descricaoSensorial: textoLimpo(item.descricaoSensorial, ''),
+        linkLocalizacao: limparUrlMarkdown(item.linkLocalizacao || ''),
+      };
+    })
+    .filter((item) => item && item.nome);
 
   const fotosCampBrutas = Array.isArray(campSrc.fotos)
     ? campSrc.fotos
@@ -203,11 +216,18 @@ export function normalizarPolenConfig(bruto = {}, dadosImobiliariaFallback = {})
     : DEFAULT_POLEN_CONFIG.provider;
 
   return {
+    presetId: Object.hasOwn(POLEN_PRESETS, String(src.presetId || ''))
+      ? String(src.presetId)
+      : DEFAULT_POLEN_PRESET_ID,
     ativa: src.ativa !== undefined ? Boolean(src.ativa) : DEFAULT_POLEN_CONFIG.ativa,
     nomeAssistente,
     provider,
+    nomeEmpresa: textoLimpo(
+      src.nomeEmpresa,
+      textoLimpo(imobSrc.nome, textoLimpo(fb.nomeEmpresa || fb.nome || fb.nomeImobiliaria || fb.nomeOficina, NOME_PLATAFORMA)),
+    ),
     imobiliaria: {
-      nome: textoLimpo(imobSrc.nome, textoLimpo(fb.nome || fb.nomeImobiliaria || fb.nomeOficina)),
+      nome: textoLimpo(imobSrc.nome, textoLimpo(fb.nome || fb.nomeImobiliaria || fb.nomeOficina, NOME_PLATAFORMA)),
       cidade: textoLimpo(imobSrc.cidade, textoLimpo(fb.cidade)),
       endereco: textoLimpo(imobSrc.endereco, textoLimpo(fb.endereco)),
       cnpj: textoLimpo(imobSrc.cnpj, textoLimpo(fb.cnpj)),
@@ -216,6 +236,13 @@ export function normalizarPolenConfig(bruto = {}, dadosImobiliariaFallback = {})
       whatsappSecundario: String(imobSrc.whatsappSecundario || '').replace(/\D/g, ''),
       horarioHumano: textoLimpo(imobSrc.horarioHumano, DEFAULT_POLEN_CONFIG.imobiliaria.horarioHumano),
       tomDeVoz: textoLimpo(imobSrc.tomDeVoz, DEFAULT_POLEN_CONFIG.imobiliaria.tomDeVoz),
+    },
+    baseLocalConfirmada: {
+      ativa: Boolean(localSrc.ativa),
+      cidade: textoLimpo(localSrc.cidade),
+      regiao: textoLimpo(localSrc.regiao),
+      empreendimentos: empreendimentosLocais,
+      diferenciais: diferenciaisLocais,
     },
     campanhaAtiva: {
       id: textoLimpo(campSrc.id, 'CAMPANHA_VIP'),
@@ -229,6 +256,14 @@ export function normalizarPolenConfig(bruto = {}, dadosImobiliariaFallback = {})
       linkLocalizacao: linkLocalizacaoCampanha,
       diferenciais,
       regraPreco: textoLimpo(campSrc.regraPreco),
+    },
+    regrasAtendimento: {
+      ...DEFAULT_POLEN_CONFIG.regrasAtendimento,
+      ...Object.fromEntries(
+        Object.entries(regrasSrc).filter(([chave]) =>
+          Object.hasOwn(DEFAULT_POLEN_CONFIG.regrasAtendimento, chave),
+        ),
+      ),
     },
     recursos: {
       consultarHistoricoCrm:

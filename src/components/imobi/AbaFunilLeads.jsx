@@ -64,6 +64,18 @@ export default function AbaFunilLeads({
     }
   };
 
+  const handleAtualizarStatusAtendimento = async (leadId, statusAtendimento) => {
+    if (!imobiliariaId || !leadId) return;
+    try {
+      await updateDoc(doc(db, 'oficinas', imobiliariaId, 'leads_imobi', leadId), {
+        statusAtendimento,
+        statusAtendimentoAlteradoEm: serverTimestamp(),
+      });
+    } catch (err) {
+      console.error('Erro ao atualizar o responsável pelo atendimento Pólen:', err);
+    }
+  };
+
   const leadsArray = Array.isArray(listaLeads) ? listaLeads : [];
 
   return (
@@ -144,11 +156,22 @@ export default function AbaFunilLeads({
                   const ld = lead?.leadData && typeof lead.leadData === 'object' ? lead.leadData : null;
                   const nivelConfianca = String(dossie?.nivelConfianca || 'baixo').toLowerCase();
                   const classeBadgeConfianca = ESTILO_CONFIANCA[nivelConfianca] || ESTILO_CONFIANCA.baixo;
+                  const statusAtendimento = String(lead?.statusAtendimento || '');
+                  const mostrarResumoPolen = ['aguardando_corretor', 'ia_polen'].includes(statusAtendimento);
+                  const resumoPolen = lead?.resumoPolen && typeof lead.resumoPolen === 'object'
+                    ? lead.resumoPolen
+                    : {};
+                  const dossiePublico = resumoPolen.dossiePublico || dossie;
 
                   return (
                     <div key={lead.id} className="bg-[#020408] border border-slate-800 rounded-xl p-3.5 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-sm text-white truncate">{lead.nomeCompleto || lead.nome}</span>
+                        {mostrarResumoPolen && (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[9px] font-black uppercase tracking-wide text-[#10b981]">
+                            <Sparkles size={10} /> Pólen
+                          </span>
+                        )}
                         <button
                           onClick={() => onExcluirLead?.('leads_imobi', lead.id)}
                           className="text-slate-500 hover:text-emerald-400 cursor-pointer shrink-0"
@@ -185,8 +208,66 @@ export default function AbaFunilLeads({
                         </div>
                       )}
 
+                      {mostrarResumoPolen && (
+                        <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/15 p-2.5 space-y-1.5">
+                          <p className="text-[10px] font-black uppercase tracking-wider text-[#10b981]">
+                            Resumo Pólen para o corretor
+                          </p>
+                          <p className="text-[11px] text-slate-200 leading-relaxed">
+                            {resumoPolen.resumo || lead.handoffSummary || 'Pré-atendimento em andamento.'}
+                          </p>
+                          <p className="text-[10px] text-slate-300">
+                            Nome: {resumoPolen.nomeCompleto || lead.nomeCompleto || lead.nome || '—'}
+                          </p>
+                          <p className="text-[10px] text-slate-300">
+                            Objetivo: {resumoPolen.objetivo || ld?.objetivo || '—'} · Perfil: {resumoPolen.perfil || ld?.perfil || ld?.mentalidade || '—'}
+                          </p>
+                          <p className="text-[10px] text-slate-300">
+                            Região: {resumoPolen.regiao || ld?.bairro || lead.bairro || '—'}
+                          </p>
+                          {dossiePublico && (
+                            <div className="border-t border-emerald-500/20 pt-1.5">
+                              <p className="text-[10px] font-bold text-slate-200">
+                                Dossiê público: {dossiePublico.resumoParaCorretor || dossiePublico.ocupacaoProvavel || 'Sem dados públicos conclusivos.'}
+                              </p>
+                              {Array.isArray(dossiePublico.linksPublicos) && dossiePublico.linksPublicos.length > 0 && (
+                                <div className="mt-1 flex flex-wrap gap-1">
+                                  {dossiePublico.linksPublicos.slice(0, 3).map((url, idx) => (
+                                    <a
+                                      key={url}
+                                      href={url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-[#020408] px-1.5 py-0.5 text-[9px] font-bold text-[#10b981] hover:underline"
+                                    >
+                                      Fonte {idx + 1} <ExternalLink size={9} />
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handleAtualizarStatusAtendimento(lead.id, 'atendimento_humano')}
+                              className="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-[10px] font-black text-[#10b981] hover:bg-emerald-500/25"
+                            >
+                              Assumir Atendimento
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleAtualizarStatusAtendimento(lead.id, 'ia_polen')}
+                              className="rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-[10px] font-black text-slate-200 hover:border-emerald-500/50 hover:text-[#10b981]"
+                            >
+                              Devolver para Pólen
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       {/* ─── BLOCO DOSSIÊ PÓLEN (GOOGLE ENRICHMENT) ─── */}
-                      {dossie && (
+                      {dossie && !mostrarResumoPolen && (
                         <div className="mt-2 rounded-xl border border-emerald-500/35 bg-emerald-950/15 p-2.5 space-y-1.5">
                           <div className="flex items-center justify-between gap-1.5">
                             <span className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-[#10b981]">

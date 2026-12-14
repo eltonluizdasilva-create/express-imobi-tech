@@ -20,10 +20,9 @@
  *   6. Dispara em background (assíncrono, sem atrasar o HTTP 200 do WhatsApp)
  *      o enriquecimento via Google Custom Search API assim que o lead informa
  *      nome + sobrenome e `polenConfig.recursos.enriquecimentoGoogle === true`.
- *   7. CADÊNCIA HUMANA (DEBOUNCE 5000ms + MÚLTIPLOS BALÕES):
- *      - Recomenda-se que o conector/gateway WhatsApp aguarde `debounceClienteMs: 5000`
- *        sem novas mensagens do remetente, enviando rajadas agrupadas em
- *        `mensagensAgrupadas: ["oi", "quero saber do apê"]` (ou `mensagem` unificada);
+ *   7. CADÊNCIA HUMANA (BUFFER FIRESTORE COM DEBOUNCE DE 5000ms + ATÉ 2 BALÕES):
+ *      - Mensagens de um telefone são agrupadas em `polen_mensagens_buffer` por tenant;
+ *        apenas a última chamada após 5s de silêncio processa a conversa;
  *      - O webhook devolve `messages` (quebradas por `\n\n`) e `typingDelaysMs`
  *        (`2500–4000ms` antes do 1º balão e `2000–3500ms` antes dos seguintes).
  * ============================================================================
@@ -40,6 +39,14 @@ import {
   quebrarEmBaloesWhatsApp,
 } from '../src/agent/sofiaPrompt.js';
 import { executarEnriquecimentoBackground, lerConfigGoogleSearch } from '../src/services/leadEnrichmentService.js';
+import { distribuirLeadPolen } from '../src/lib/roletaPolen.js';
+import {
+  adicionarMensagemBufferPolen,
+  concluirBufferPolen,
+  marcarLeadComoAtendimentoPolen,
+  obterFirestorePolenAdmin,
+  reclamarBufferPolen,
+} from './_polenAdmin.js';
 import { verificarIdToken } from './_authToken.js';
 import { separarGatilho } from './_gatilho.js';
 import {
@@ -98,6 +105,14 @@ export function interpretarMensagemEntrada(corpo = {}) {
 
   // Ignora mensagens enviadas pelo próprio bot (echo loop protection)
   const fromMe = Boolean(data?.fromMe ?? key?.fromMe ?? corpo?.fromMe);
+  const origemPolenValor =
+    corpo?.origemPolen ??
+      data?.origemPolen ??
+      msgObj?.origemPolen ??
+      false;
+  const origemPolen =
+    origemPolenValor === true ||
+    ['true', '1', 'polen', 'pólen'].includes(String(origemPolenValor).trim().toLowerCase());
 
   const telefoneBruto =
     corpo?.telefone ||
@@ -148,6 +163,7 @@ export function interpretarMensagemEntrada(corpo = {}) {
 
   return {
     fromMe,
+    origemPolen,
     telefone: normalizarTelefoneLead(telefoneBruto),
     telefoneBruto: String(telefoneBruto || '').trim(),
     mensagem: textoMensagem,
@@ -171,7 +187,7 @@ function extrairNumeroOrcamento(faixaValor) {
 }
 
 function lerChaveEnv(nome) {
-  const b = process.env[nome];
+  const b = globalThis.process?.env?.[nome];
   if (!b) return '';
   return String(b).trim().replace(/^bearer\s+/i, '').replace(/^["']|["']$/g, '').trim();
 }
@@ -446,7 +462,24 @@ export function criarPolenWebhookHandler(deps = {}) {
   const fetchImpl = deps.fetchImpl || globalThis.fetch;
   const chamarIA = deps.chamarIA || ((corpoIA) => chamarMotorIAServidor(corpoIA, fetchImpl));
   const verificarToken = deps.verificarToken || verificarIdToken;
-  const env = deps.env || process.env;
+  const env = deps.env || globalThis.process?.env || {};
+  const esperar = deps.esperar || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const debounceMs = Number.isFinite(deps.debounceMs)
+    ? Math.max(0, deps.debounceMs)
+    : DEBOUNCE_CLIENTE_POLEN_MS;
+  const obterDbBuffer = () => deps.dbBuffer || (
+    deps.adicionarMensagemBuffer && deps.reclamarBuffer && deps.concluirBuffer
+      ? null
+      : obterFirestorePolenAdmin(env)
+  );
+  const adicionarAoBuffer = deps.adicionarMensagemBuffer || adicionarMensagemBufferPolen;
+  const reclamarBuffer = deps.reclamarBuffer || reclamarBufferPolen;
+  const concluirBuffer = deps.concluirBuffer || concluirBufferPolen;
+  const marcarStatusPolen = deps.marcarStatusPolen || ((args) =>
+    marcarLeadComoAtendimentoPolen({
+      ...args,
+      db: deps.dbDistribuicao || obterFirestorePolenAdmin(env),
+    }));
 
   return async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -501,10 +534,39 @@ export function criarPolenWebhookHandler(deps = {}) {
       });
     }
 
+    let bufferAtivo = null;
     try {
       const entrada = interpretarMensagemEntrada(corpo);
       if (entrada.fromMe) {
-        return res.status(200).json({ ok: true, ignorado: true, motivo: 'mensagem_propria' });
+        if (entrada.origemPolen) {
+          return res.status(200).json({ ok: true, ignorado: true, motivo: 'mensagem_propria_polen' });
+        }
+        if (!entrada.telefone) {
+          return res.status(200).json({ ok: true, ignorado: true, motivo: 'mensagem_manual_sem_telefone' });
+        }
+
+        const leadsDaImobiliaria = await dbDeps.listarDocumentos(
+          `oficinas/${oficinaId}/leads_imobi`,
+          { pageSize: 300 },
+        );
+        const leadManual = (Array.isArray(leadsDaImobiliaria) ? leadsDaImobiliaria : []).find(
+          (lead) => normalizarTelefoneLead(lead?.telefone) === entrada.telefone,
+        );
+        if (leadManual?.id) {
+          await dbDeps.atualizarDocumento(
+            `oficinas/${oficinaId}/leads_imobi/${leadManual.id}`,
+            {
+              statusAtendimento: 'atendimento_humano',
+              atendimentoHumanoEm: new Date(),
+            },
+          );
+        }
+        return res.status(200).json({
+          ok: true,
+          pausado: true,
+          motivo: leadManual ? 'resposta_manual_corretor' : 'mensagem_manual_sem_lead',
+          ...(leadManual?.id ? { leadId: leadManual.id } : {}),
+        });
       }
 
       const [docOficina, docConfigGeral] = await Promise.all([
@@ -562,9 +624,65 @@ export function criarPolenWebhookHandler(deps = {}) {
         dbDeps.listarDocumentos(`oficinas/${oficinaId}/imoveis_imobi`, { pageSize: 300 }),
       ]);
 
-      const leadExistente = (Array.isArray(todosLeads) ? todosLeads : []).find(
+      let leadExistente = (Array.isArray(todosLeads) ? todosLeads : []).find(
         (l) => normalizarTelefoneLead(l?.telefone) === entrada.telefone,
       ) || null;
+
+      if (leadExistente?.statusAtendimento === 'atendimento_humano') {
+        return res.status(200).json({
+          ok: true,
+          ignorado: true,
+          motivo: 'atendimento_humano',
+          leadId: leadExistente.id,
+        });
+      }
+
+      const dbBuffer = obterDbBuffer();
+      const bufferEntrada = await adicionarAoBuffer({
+        db: dbBuffer,
+        imobiliariaId: oficinaId,
+        telefone: entrada.telefone,
+        mensagem: mensagemProcessada,
+      });
+      const versaoBuffer = bufferEntrada?.version;
+      if (!versaoBuffer) {
+        throw new Error('O buffer Firestore da Pólen não retornou uma versão válida.');
+      }
+      bufferAtivo = { db: dbBuffer, telefone: entrada.telefone, version: versaoBuffer };
+      await esperar(debounceMs);
+
+      const mensagensBuffer = await reclamarBuffer({
+        ...bufferAtivo,
+        imobiliariaId: oficinaId,
+      });
+      if (!Array.isArray(mensagensBuffer) || !mensagensBuffer.length) {
+        bufferAtivo = null;
+        return res.status(202).json({
+          ok: true,
+          buffered: true,
+          motivo: 'aguardando_debounce',
+          debounceWindowMs: debounceMs,
+        });
+      }
+      mensagemProcessada = mensagensBuffer.join('\n');
+
+      const leadsAtualizados = await dbDeps.listarDocumentos(
+        `oficinas/${oficinaId}/leads_imobi`,
+        { pageSize: 300 },
+      );
+      leadExistente = (Array.isArray(leadsAtualizados) ? leadsAtualizados : []).find(
+        (lead) => normalizarTelefoneLead(lead?.telefone) === entrada.telefone,
+      ) || leadExistente;
+      if (leadExistente?.statusAtendimento === 'atendimento_humano') {
+        await concluirBuffer({ ...bufferAtivo, imobiliariaId: oficinaId });
+        bufferAtivo = null;
+        return res.status(200).json({
+          ok: true,
+          ignorado: true,
+          motivo: 'atendimento_humano',
+          leadId: leadExistente.id,
+        });
+      }
 
       const catalogoDisponivel = filtrarCatalogoDisponivel(todosImoveis);
       const historicoPrevio = Array.isArray(leadExistente?.historicoPolen)
@@ -613,6 +731,37 @@ export function criarPolenWebhookHandler(deps = {}) {
         leadExistente?.nome ||
         entrada.nomeContato ||
         `Lead WhatsApp (${entrada.telefone.slice(-4)})`;
+      const resumoPolen = {
+        nomeCompleto:
+          extraido.leadData.nomeCompleto ||
+          leadExistente?.resumoPolen?.nomeCompleto ||
+          '',
+        objetivo:
+          extraido.leadData.objetivo ||
+          leadExistente?.resumoPolen?.objetivo ||
+          '',
+        perfil:
+          extraido.leadData.perfil ||
+          extraido.leadData.mentalidade ||
+          leadExistente?.resumoPolen?.perfil ||
+          extraido.leadData.interesse ||
+          leadExistente?.interesse ||
+          '',
+        regiao:
+          extraido.leadData.bairro ||
+          leadExistente?.resumoPolen?.regiao ||
+          polenConfig.baseLocalConfirmada?.regiao ||
+          polenConfig.imobiliaria.cidade ||
+          '',
+        resumo:
+          extraido.handoffSummary ||
+          leadExistente?.resumoPolen?.resumo ||
+          '',
+        dossiePublico:
+          leadExistente?.resumoPolen?.dossiePublico ||
+          leadExistente?.enrichmentProfile ||
+          null,
+      };
 
       const orcamentoNum = extrairNumeroOrcamento(extraido.leadData.faixaValor) || Number(leadExistente?.orcamento) || 0;
       const novoEstagio = extraido.shouldHandoff
@@ -634,8 +783,12 @@ export function criarPolenWebhookHandler(deps = {}) {
           'A definir',
         orcamento: orcamentoNum,
         estagio: novoEstagio,
+        ...(!leadExistente?.id
+          ? { statusAtendimento: extraido.shouldHandoff ? 'aguardando_corretor' : 'ia_polen' }
+          : {}),
         origem: leadExistente?.origem || 'WhatsApp Pólen 24h',
         leadData: extraido.leadData,
+        resumoPolen,
         shouldHandoff: extraido.shouldHandoff,
         handoffSummary: extraido.handoffSummary,
         whatsappTransbordo: polenConfig.imobiliaria.whatsappTransbordo || '',
@@ -660,6 +813,56 @@ export function criarPolenWebhookHandler(deps = {}) {
       }
 
       const leadId = leadSalvo?.id || leadExistente?.id;
+      let distribuicaoLead = null;
+      if (leadExistente?.id && extraido.shouldHandoff !== true) {
+        const statusAtualizado = await marcarStatusPolen({
+          imobiliariaId: oficinaId,
+          leadId,
+        });
+        if (!statusAtualizado) {
+          await concluirBuffer({ ...bufferAtivo, imobiliariaId: oficinaId });
+          bufferAtivo = null;
+          return res.status(200).json({
+            ok: true,
+            ignorado: true,
+            motivo: 'atendimento_humano',
+            leadId,
+          });
+        }
+      }
+      if (extraido.shouldHandoff === true) {
+        try {
+          distribuicaoLead = await (deps.distribuirLeadPolen || ((args) =>
+            distribuirLeadPolen({
+              ...args,
+              db: deps.dbDistribuicao || obterFirestorePolenAdmin(env),
+            })))({
+            imobiliariaId: oficinaId,
+            leadId,
+            leadData: payloadLead,
+          });
+          if (!distribuicaoLead?.ok) {
+            console.warn('[polen-webhook] Handoff sem atribuição automática:', distribuicaoLead?.motivo || 'resultado inválido');
+            if (distribuicaoLead?.motivo === 'atendimento_humano') {
+              await concluirBuffer({ ...bufferAtivo, imobiliariaId: oficinaId });
+              bufferAtivo = null;
+              return res.status(200).json({
+                ok: true,
+                ignorado: true,
+                motivo: 'atendimento_humano',
+                leadId,
+              });
+            }
+          }
+        } catch (erroDistribuicao) {
+          distribuicaoLead = {
+            ok: false,
+            motivo: 'falha_distribuicao',
+            erro: String(erroDistribuicao?.message || erroDistribuicao).slice(0, 180),
+          };
+          console.error('[polen-webhook] Falha ao distribuir lead Pólen:', distribuicaoLead.erro);
+        }
+      }
 
       // 4. Registra evento na subcoleção canônica `eventos_lead`
       await dbDeps.criarDocumento(`oficinas/${oficinaId}/eventos_lead`, {
@@ -674,6 +877,7 @@ export function criarPolenWebhookHandler(deps = {}) {
         metadados: {
           provider: respostaIA?.provider || 'deepseek',
           shouldHandoff: extraido.shouldHandoff,
+          distribuicaoLead,
           objetivo: extraido.leadData.objetivo,
         },
         criadoEm: agora,
@@ -681,8 +885,8 @@ export function criarPolenWebhookHandler(deps = {}) {
 
       // 5. Enriquecimento Google Search em background (assíncrono, não bloqueia resposta)
       const jaEnriquecidoMesmoNome =
-        leadExistente?.enrichmentProfile?.nomeConsultado &&
-        leadExistente.enrichmentProfile.nomeConsultado === extraido.leadData.nomeCompleto;
+        (leadExistente?.enrichmentProfile?.nomeConsultado ||
+          leadExistente?.resumoPolen?.dossiePublico?.nomeConsultado) === extraido.leadData.nomeCompleto;
 
       const deveEnriquecer = Boolean(
         polenConfig.recursos.enriquecimentoGoogle &&
@@ -696,6 +900,7 @@ export function criarPolenWebhookHandler(deps = {}) {
           oficinaId,
           leadId,
           leadData: extraido.leadData,
+          resumoPolen,
           telefone: entrada.telefone,
           polenConfig,
           atualizarDocFn: dbDeps.atualizarDocumento,
@@ -719,6 +924,7 @@ export function criarPolenWebhookHandler(deps = {}) {
         (polenConfig.recursos.responderComAudio === 'quando_receber_audio' && entrada.recebeuAudio);
 
       const messages = quebrarEmBaloesWhatsApp(extraido.texto);
+      const replyFormatada = messages.join('\n\n');
       const typingDelaysMs = calcularTypingDelaysMs(messages, {
         minPrimeiroMs: 2500,
         maxPrimeiroMs: 4000,
@@ -726,19 +932,26 @@ export function criarPolenWebhookHandler(deps = {}) {
         maxSeguinteMs: 3500,
       });
 
+      if (bufferAtivo) {
+        await concluirBuffer({ ...bufferAtivo, imobiliariaId: oficinaId });
+        bufferAtivo = null;
+      }
+
       return res.status(200).json({
         ok: true,
         oficinaId,
         leadId,
         provider: respostaIA?.provider || 'deepseek',
-        reply: extraido.texto,
-        replyMessage: extraido.texto,
+        reply: replyFormatada,
+        replyMessage: replyFormatada,
         messages,
         typingDelaysMs,
         debounceWindowMs: DEBOUNCE_CLIENTE_POLEN_MS,
         leadData: extraido.leadData,
         shouldHandoff: extraido.shouldHandoff,
         handoffSummary: extraido.handoffSummary,
+        resumoPolen,
+        distribuicaoLead,
         whatsappTransbordo: polenConfig.imobiliaria.whatsappTransbordo || '',
         recursos: {
           responderComAudio: polenConfig.recursos.responderComAudio,

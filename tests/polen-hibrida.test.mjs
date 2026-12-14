@@ -5,8 +5,10 @@
  */
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_POLEN_PRESET_ID,
   HUBNER_OFICINA_ID,
   HUBNER_POLEN_CONFIG,
+  POLEN_PRESETS,
   limparUrlMarkdown,
   normalizarPolenConfig,
   temNomeESobrenome,
@@ -21,6 +23,7 @@ import {
   buildPolenSystemPrompt,
   extrairRetornoPolen,
   montarCorpoSofia,
+  quebrarEmBaloesWhatsApp,
   resolverSugestoesContextuais,
 } from '../src/agent/sofiaPrompt.js';
 import { responderSofiaSimulacao } from '../src/lib/simuladorSofia.js';
@@ -43,6 +46,12 @@ async function ok(nome, fn) {
 }
 
 await ok('polenPresets: limpa URL markdown e valida temNomeESobrenome', () => {
+  const padrao = normalizarPolenConfig();
+  assert.equal(DEFAULT_POLEN_PRESET_ID, 'imobiliario_padrao');
+  assert.equal(padrao.presetId, DEFAULT_POLEN_PRESET_ID);
+  assert.equal(padrao.nomeAssistente, 'Pólen');
+  assert.equal(padrao.nomeEmpresa, 'Express Imobi Tech');
+  assert.equal(POLEN_PRESETS.imobiliario_padrao.baseLocalConfirmada.ativa, false);
   assert.equal(
     limparUrlMarkdown('[https://hubnerimoveis.com.br](https://hubnerimoveis.com.br)'),
     'https://hubnerimoveis.com.br',
@@ -54,6 +63,7 @@ await ok('polenPresets: limpa URL markdown e valida temNomeESobrenome', () => {
       site: '[https://hubnerimoveis.com.br](https://hubnerimoveis.com.br)',
     },
   });
+
   assert.equal(cfg.imobiliaria.site, 'https://hubnerimoveis.com.br');
   assert.equal(cfg.imobiliaria.whatsappTransbordo, '5534988588613');
   assert.equal(cfg.recursos.responderComAudio, 'nunca');
@@ -73,6 +83,34 @@ await ok('polenPresets: limpa URL markdown e valida temNomeESobrenome', () => {
     polenConfig: HUBNER_POLEN_CONFIG,
   });
   assert.equal(falsoPositivo.leadData.nomeCompleto, null);
+});
+
+await ok('simulador aceita base local confirmada ativa sem catálogo ou campanha', async () => {
+  let chamadaIA = false;
+  const resultado = await responderSofiaSimulacao({
+    mensagem: 'Quero conhecer a região',
+    catalogoImoveis: [],
+    polenConfig: {
+      baseLocalConfirmada: {
+        ativa: true,
+        cidade: 'Araguari - MG',
+        diferenciais: ['Acesso próximo a serviços locais'],
+      },
+    },
+    fetchImpl: async () => {
+      chamadaIA = true;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          provider: 'deepseek',
+          text: 'Posso te ajudar a encontrar uma região que combine com sua rotina. O que você prioriza?',
+        }),
+      };
+    },
+  });
+  assert.equal(chamadaIA, true);
+  assert.equal(resultado.ok, true);
 });
 
 await ok('buildPolenSystemPrompt + montarCorpoSofia: injeta Hubner, Realiza, travas e provider deepseek', () => {
@@ -316,12 +354,27 @@ await ok('api/polen-webhook: fluxo completo Hubner + leads_imobi + eventos_lead 
   };
   const leadsCriados = [];
   const eventosCriados = [];
+  let mensagemBufferada = '';
 
   const handler = criarPolenWebhookHandler({
     ignorarAuth: true,
     exporPromessaBackground: true,
     adminDisponivel: () => true,
     env: { GOOGLE_SEARCH_API_KEY: 'g-key', GOOGLE_SEARCH_CX: 'g-cx' },
+    debounceMs: 0,
+    esperar: async () => {},
+    adicionarMensagemBuffer: async ({ mensagem }) => {
+      mensagemBufferada = mensagem;
+      return { version: 'buffer-v1' };
+    },
+    reclamarBuffer: async () => [mensagemBufferada],
+    concluirBuffer: async () => true,
+    distribuirLeadPolen: async ({ imobiliariaId, leadId }) => ({
+      ok: true,
+      imobiliariaId,
+      leadId,
+      corretor: { id: 'corretor-1', nome: 'Corretor Ativo', whatsapp: '5534999990000' },
+    }),
     obterDocumento: async (caminho) => bancoMemoria[caminho] || null,
     listarDocumentos: async (caminho) => {
       if (caminho.endsWith('/leads_imobi')) return leadsCriados;
@@ -416,6 +469,9 @@ await ok('api/polen-webhook: fluxo completo Hubner + leads_imobi + eventos_lead 
   assert.equal(resMock.body.replyMessage, resMock.body.reply);
   assert.equal(Array.isArray(resMock.body.messages), true);
   assert.equal(resMock.body.messages.length, 2);
+  assert.equal(resMock.body.reply, resMock.body.messages.join('\n\n'));
+  assert.equal((resMock.body.reply.match(/\?/g) || []).length, 1);
+  assert.match(resMock.body.messages[resMock.body.messages.length - 1], /\?$/);
   assert.equal(Array.isArray(resMock.body.typingDelaysMs), true);
   assert.equal(resMock.body.typingDelaysMs.length, 2);
   assert.equal(resMock.body.debounceWindowMs, 5000);
@@ -425,6 +481,8 @@ await ok('api/polen-webhook: fluxo completo Hubner + leads_imobi + eventos_lead 
   assert.equal(resMock.body.whatsappTransbordo, '5534988588613');
   assert.equal(resMock.body.recursos.enriquecimentoDisparado, true);
   assert.match(resMock.body.handoffSummary, /wa\.me\/5534991234567/);
+  assert.equal(resMock.body.distribuicaoLead.ok, true);
+  assert.equal(resMock.body.resumoPolen.objetivo, 'morar');
 
   // Aguarda a conclusão do enriquecimento em background
   if (resMock.body._backgroundPromise) {
@@ -433,9 +491,69 @@ await ok('api/polen-webhook: fluxo completo Hubner + leads_imobi + eventos_lead 
 
   assert.equal(leadsCriados.length, 1);
   assert.equal(leadsCriados[0].estagio, 'Qualificado IA');
+  assert.equal(leadsCriados[0].statusAtendimento, 'aguardando_corretor');
   assert.equal(leadsCriados[0].enrichmentProfile.ocupacaoProvavel, 'Farmacêutica RT');
   assert.match(leadsCriados[0].handoffSummary, /Dossiê: Farmacêutica atuante em Araguari/);
+  assert.equal(
+    leadsCriados[0].resumoPolen.dossiePublico.ocupacaoProvavel,
+    'Farmacêutica RT',
+  );
   assert.equal(eventosCriados.length, 2); // handoff_polen + enriquecimento_google
+
+  resMock.statusCode = 0;
+  resMock.body = null;
+  await handler(
+    {
+      method: 'POST',
+      query: { oficinaId: HUBNER_OFICINA_ID },
+      headers: {},
+      body: {
+        fromMe: true,
+        origemPolen: 'polen',
+        telefone: '5534991234567',
+        mensagem: 'Resposta da Pólen.',
+      },
+    },
+    resMock,
+  );
+  assert.equal(resMock.body.motivo, 'mensagem_propria_polen');
+  assert.equal(leadsCriados[0].statusAtendimento, 'aguardando_corretor');
+
+  resMock.statusCode = 0;
+  resMock.body = null;
+  await handler(
+    {
+      method: 'POST',
+      query: { oficinaId: HUBNER_OFICINA_ID },
+      headers: {},
+      body: {
+        fromMe: true,
+        telefone: '5534991234567',
+        mensagem: 'Estou assumindo o atendimento.',
+      },
+    },
+    resMock,
+  );
+  assert.equal(resMock.statusCode, 200);
+  assert.equal(resMock.body.pausado, true);
+  assert.equal(leadsCriados[0].statusAtendimento, 'atendimento_humano');
+
+  resMock.statusCode = 0;
+  resMock.body = null;
+  await handler(
+    {
+      method: 'POST',
+      query: { oficinaId: HUBNER_OFICINA_ID },
+      headers: {},
+      body: {
+        telefone: '5534991234567',
+        mensagem: 'Ainda está disponível?',
+      },
+    },
+    resMock,
+  );
+  assert.equal(resMock.statusCode, 200);
+  assert.equal(resMock.body.motivo, 'atendimento_humano');
 });
 
 await ok('cadência humana + resolverSugestoesContextuais + regra estrita de 1 pergunta por turno', () => {
@@ -445,13 +563,23 @@ await ok('cadência humana + resolverSugestoesContextuais + regra estrita de 1 p
   assert.equal(DIGITANDO_PRIMEIRO_BALAO_MS, 4500);
   assert.equal(PAUSA_ONLINE_ENTRE_BALOES_MS, 800);
   assert.equal(DIGITANDO_SEGUNDO_BALAO_MS, 4000);
+  assert.equal(
+    quebrarEmBaloesWhatsApp('Um.\n\nDois.\n\nTrês.').length,
+    2,
+  );
+  const respostaComPerguntasExtras = quebrarEmBaloesWhatsApp('Posso ajudar?\n\nVocê busca morar? Ou investir?');
+  assert.deepEqual(respostaComPerguntasExtras, ['Posso ajudar.', 'Você busca morar. Ou investir?']);
+  const respostaSemPergunta = quebrarEmBaloesWhatsApp('Entendi seu objetivo.');
+  assert.deepEqual(respostaSemPergunta, ['Entendi seu objetivo. Como posso te ajudar?']);
+  assert.equal((respostaComPerguntasExtras.join('\n\n').match(/\?/g) || []).length, 1);
+  assert.match(respostaComPerguntasExtras[respostaComPerguntasExtras.length - 1], /\?$/);
 
   // 2. Regra estrita de 1 pergunta por turno no prompt da campanha Hubner
   const promptHubner = buildPolenSystemPrompt({
     modo: 'atendimento',
     polenConfig: HUBNER_POLEN_CONFIG,
   });
-  assert.match(promptHubner, /ESTRITAMENTE UMA ÚNICA PERGUNTA/);
+  assert.match(promptHubner, /TRAVA INVIOLÁVEL: faça estritamente 1 pergunta/);
   assert.match(promptHubner, /NÃO pergunte renda nem FGTS ainda neste mesmo turno/);
 
   // 3. Turno 0 (sem mensagens do cliente) -> início

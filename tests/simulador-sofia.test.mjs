@@ -304,7 +304,7 @@ await ok('getPeriodoDiaBrasilia é exportada e injetada no corpo para o /api/ai'
   assert.equal(corpo.periodoDia, 'Boa tarde');
   assert.match(corpo.systemPrompt, /Boa tarde/);
   assert.equal(corpo.systemPrompt.includes('{{periodo_dia}}'), false);
-  assert.match(corpo.systemPrompt, /Você é a Pólen/);
+  assert.match(corpo.systemPrompt, /Você é Pólen/);
 });
 
 console.log(`\n${passou} verificações PASS${process.exitCode ? ' — COM FALHAS' : ''}`);
