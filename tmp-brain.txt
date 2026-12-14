@@ -1,6 +1,0 @@
-﻿239
-| P-07 | Regime tributÃ¡rio da Express Tech nÃ£o confirmado (Simples? anexo? municÃ­pio da NFSe) | agente fiscal interno nÃ£o afirma regime | fundador + contador |
-| P-08 | Bloco `company_brain` do `firestore.rules` **ainda nÃ£o publicado** â€” `/brain` dÃ¡ `permission-denied` atÃ© o deploy das rules | painel mobile offline | Hermes + fundador |
-| P-09 | **CNPJ, razÃ£o social e endereÃ§o fiscal nÃ£o existem no repositÃ³rio.** Os documentos legais (D-22.04) identificam a empresa por marca, cidade e canais de contato; o bloco societÃ¡rio precisa ser preenchido por quem tem o cartÃ£o CNPJ â€” nÃ£o foi inventado | documentos legais incompletos para auditoria/Asaas | fundador |
-| P-10 | **`/cadastro` ainda Ã© o fluxo do Auto Tech** (`modulosAtivos: os/oleo/alinhamento`, copy de oficina), embora os CTAs da landing do Imobi Tech apontem para lÃ¡. Precisa de fluxo prÃ³prio do Imobi (payload `modulosOperacionais` do Imobi + copy) | lead do Imobi entra com conta de oficina | Hermes + fundador |
-171

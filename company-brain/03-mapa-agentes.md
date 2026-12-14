@@ -30,13 +30,19 @@
 
 ## 1. Agentes do produto (rodam dentro do Express Imobi Tech)
 
-Os cartões locais ficam em `src/AdminNovo.jsx` (`AGENTES_INICIAIS`). No painel, o bloco de agentes
-operacionais fica dentro da Central de Inteligência da Imobiliária, junto à área do Tom. Pólen é
-apresentada separadamente como secretária 24h.
+Os cartões locais legados ficam em `src/AdminNovo.jsx` (`AGENTES_INICIAIS`). Zara e seus cinco
+agentes setoriais agora também executam análises sob demanda pela API autenticada, com contexto
+isolado por imobiliária. No painel, o workspace fica na Central de Inteligência; Pólen permanece
+separada como secretária 24h.
 
 | Agente | Caminho | O que faz na prática | Gatilho | Status |
 |---|---|---|---|---|
-| **Zara · Direção Operacional** | cabeçalho da seção interna `agentes_ia` em `src/AdminNovo.jsx` | Papel de liderança que coordena os agentes e a execução recorrente do funil/rotina. Não é um agente de backend novo. | seção Agentes Operacionais | Papel de UI/produto |
+| **Zara · Orquestradora Imobiliária** | `src/lib/zaraOrchestrator.js`, `api/zara-orchestrate.js`, `src/components/admin/ZaraAgentWorkspace.jsx` | Classifica intenção, executa diretamente os agentes setoriais, carrega contexto Firestore do tenant e devolve projeções estruturadas; exige ID token e respeita plano. | workspace Zara / Time IA | Ativo |
+| Agente Avaliador & Captação (`captacao_imobi`) | `src/config/zaraAgentsConfig.js`, `src/agent/zaraAgents.js` | Compara preço por m² por tipologia/bairro, destaca estoque acima de 40 dias e sugere roteiro de captação exclusiva sem inventar avaliação. | captação, avaliação e exclusividade | Ativo |
+| Agente Jurídico & Financiamento (`juridico_imobi`) | `src/config/zaraAgentsConfig.js`, `src/agent/zaraAgents.js` | Checklist de matrícula/certidões, parâmetros MCMV somente quando validados e composição agregada de renda; não substitui parecer nem aprovação bancária. | documentação, Caixa, MCMV, FGTS e renda | Ativo |
+| Agente Financeiro & VGV (`comissoes_vgv`) | `src/config/zaraAgentsConfig.js`, `src/agent/zaraAgents.js` | Calcula VGV/comissões sobre propostas fechadas, respeita split cadastrado e sinaliza repasses/meta sem presumir percentuais ou status ausentes. | VGV, comissão, split e repasse | Ativo |
+| Agente Pós-Venda & Carteira (`pos_venda_imobi`) | `src/config/zaraAgentsConfig.js`, `src/agent/zaraAgents.js` | Organiza vistoria/entrega de chaves, marcos de compra/escritura e oportunidades explícitas de upgrade/investimento. | vistoria, chaves e carteira ativa | Ativo |
+| Agente Growth & Lançamentos (`trafego_criativos`) | `src/config/zaraAgentsConfig.js`, `src/agent/zaraAgents.js` | Gera rascunhos locais para Meta Ads, Instagram e WhatsApp usando fatos do catálogo; exige revisão humana e não publica. | criativos e lançamentos | Ativo |
 | Iago | `src/AdminNovo.jsx` · `AGENTES_INICIAIS` | Cartão de qualificação por orçamento, metragem, hectares e garantias. | rotina de qualificação | Cartão e estado local; execução autônoma não é implementada por esse cartão |
 | Téo | `src/AdminNovo.jsx` · `AGENTES_INICIAIS` | Cartão de agendamento de visitas. | rotina de visitas | Cartão e estado local |
 | Lara | `src/AdminNovo.jsx` · `AGENTES_INICIAIS` | Cartão de estruturação de propostas. | rotina de propostas | Cartão e estado local |

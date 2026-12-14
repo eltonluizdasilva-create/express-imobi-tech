@@ -1,6 +1,6 @@
 # 04 — Arquitetura e Stack · Express Tech
 
-> **Verdade atual:** 2026-11-23. Mudou infraestrutura? Registre em `05-decisoes-ativas.md`.
+> **Verdade atual:** 2026-12-14. Mudou infraestrutura? Registre em `05-decisoes-ativas.md`.
 
 ---
 
@@ -13,13 +13,14 @@ Navegador (React 19 + Vite 7 + Tailwind 3)
    ├── Firestore (leitura/escrita por tenant)
    └── fetch /api/* (Vercel serverless)
             ├── /api/ai            → DeepSeek · Groq · Gemini (chaves no servidor)
+            ├── /api/zara-orchestrate → Zara + 5 agentes imobiliários (tenant autenticado)
+            ├── /api/ativar-plano  → ativa plano com Firebase ID token
             ├── /api/places        → Google Places (se houver chave) | OpenStreetMap (padrão)
             ├── /api/xml-portais   → feed XML para ZAP/VivaReal/OLX/Imovelweb/Chaves na Mão
             ├── /api/webhook-portais → baixa lead do portal e grava no CRM
             └── /api/telegram-webhook → notificações
 
 Cloud Functions (southamerica-east1, projeto express-ai-automation)
-   ├── ativarPlano       → grava plano, módulos e limites no tenant
    └── pagamentoWebhook  → confirma pagamento com HMAC e ativa assinatura
 ```
 
@@ -73,6 +74,8 @@ criados em um único batch; o listener de autenticação aguarda o batch antes d
 | Endpoint | Função |
 |---|---|
 | `ai.js` | proxy de IA; escolhe provedor e modelo, sem expor chave |
+| `zara-orchestrate.js` | orquestra agentes imobiliários, autentica a sessão, isola o tenant, aplica plano e rate limit e usa as chaves server-side já configuradas |
+| `ativar-plano.js` | valida o ID token e atualiza o plano pela API serverless |
 | `places.js` | varredura por região; Google com chave, **OpenStreetMap sem chave** |
 | `xml-portais.js` | gera feed XML por tenant |
 | `webhook-portais.js` | recebe lead de portal e grava no CRM |
@@ -93,6 +96,7 @@ Webhook do Asaas: o token do cabeçalho `asaas-access-token` é comparado com `W
 | Camada | Como está |
 |---|---|
 | **n8n** | integração por contrato: `VITE_MAPS_WEBHOOK_URL` aponta o front para um webhook externo. **Nenhum workflow versionado no repo** (auditoria 2026-11-20). |
+| **Zara** | `src/lib/zaraOrchestrator.js` + `/api/zara-orchestrate`; cinco agentes setoriais com dados do tenant e sem n8n. |
 | **Hermes Agent** | CLI/orquestrador desta operação: skills, MCP `codebase-memory-mcp`, subagentes, cron. |
 | **OpenSquad** | framework multi-agente de conteúdo dentro do repo (`.agent/`, `_opensquad/`, `skills/`, `squads/`). |
 | **DeepSeek** | `deepseek-chat` via `DEEPSEEK_API_KEY` |
@@ -111,8 +115,8 @@ Regra de modelo: cadeia com fallback em 429/503, escolhida por teste real — n�
    Vercel (sem prefixo `VITE_` para segredo).
 2. Prefixo `VITE_` = público. Só URL e configuração não sensível.
 3. `scripts-locais/` (service account, publicadores) é **gitignored**.
-4. Endpoint que gasta dinheiro exige ID token do Firebase (`api/_authToken.js`).
-5. Firestore: isolamento por query no cliente **e** regras no servidor. Campo novo exige regra nova.
+4. Endpoint que gasta dinheiro exige ID token do Firebase (`api/_authToken.js`); Zara também limita chamadas por usuário e confere o tenant/plano no servidor.
+5. Firestore: isolamento por query no cliente **e** regras no servidor. Zara lê apenas caminhos sob `oficinas/{imobiliariaId}` autorizados; campos de ownership conflitantes são descartados.
 6. Antes de publicar rules: diff, teste estático e depois REST com service account.
 7. Histórico: uma `VITE_DEEPSEEK_API_KEY` chegou a ser embutida no bundle em 2026-11 — removida e
    substituída pelo proxy `/api/ai`. É o exemplo do que não repetir.
