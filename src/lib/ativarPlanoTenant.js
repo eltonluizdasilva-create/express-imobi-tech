@@ -1,36 +1,14 @@
 /**
- * src/lib/ativarPlanoTenant.js — liberar/trocar o plano de um tenant
- * ============================================================================
- * D-23.42 — O Admin Total libera o plano de um cliente depois do pagamento
- * sem editar Firestore na mão. A escrita continua sendo exclusiva do backend:
- * esta função só chama a Cloud Function `ativarPlano` (functions/index.js),
- * que agora aceita `oficinaId` quando quem chama é administrador da plataforma
- * (claim `admin=true`).
- *
- * Nada aqui grava valor de plano no componente: as chaves vêm de
- * `shared/planos.json` via `src/lib/planos.js` (PLANOS_ATIVAVEIS).
- * ============================================================================
+ * Libera/troca o plano do tenant pelo endpoint autenticado da Vercel.
+ * A escrita e a autorização permanecem exclusivas do backend.
  */
-import { getApp } from 'firebase/app';
-import { getFunctions, httpsCallable } from 'firebase/functions';
+import { auth } from './firebase.js';
 
-const metaEnv =
-  typeof import.meta !== 'undefined' && import.meta.env
-    ? import.meta.env
-    : typeof process !== 'undefined' && process.env
-      ? process.env
-      : {};
-
-/** Mesma região padrão da Cloud Function (`functions/index.js`). */
-export const REGIAO_FUNCOES = metaEnv.VITE_FUNCTIONS_REGION || 'southamerica-east1';
+export const ROTA_ATIVAR_PLANO = '/api/ativar-plano';
 
 export const MENSAGEM_FUNCAO_INDISPONIVEL =
-  'Backend de planos indisponível. Confirme se a Cloud Function ativarPlano está publicada (firebase deploy --only functions).';
+  'Backend de planos indisponível. Confirme se a rota /api/ativar-plano está publicada e a credencial do servidor configurada.';
 
-/**
- * Chama `ativarPlano` para a conta informada.
- * @returns {Promise<{ok: boolean, mensagem: string, plano?: string, dados?: object}>}
- */
 export async function liberarPlanoDoTenant({
   oficinaId,
   plano,
@@ -39,32 +17,56 @@ export async function liberarPlanoDoTenant({
 } = {}) {
   const id = String(oficinaId ?? '').trim();
   const chave = String(plano ?? '').trim().toLowerCase();
-
   if (!id) return { ok: false, mensagem: 'Selecione a conta do cliente antes de liberar o plano.' };
   if (!chave) return { ok: false, mensagem: 'Escolha um plano válido antes de liberar.' };
 
-  let chamar;
-  try {
-    chamar = httpsCallable(getFunctions(getApp(), REGIAO_FUNCOES), 'ativarPlano');
-  } catch (erro) {
-    return { ok: false, mensagem: erro?.message || MENSAGEM_FUNCAO_INDISPONIVEL };
+  const usuario = auth?.currentUser;
+  if (!usuario) {
+    return { ok: false, mensagem: 'Sessão expirada. Entre novamente para liberar o plano.' };
   }
 
+  let idToken;
   try {
-    const resposta = await Promise.race([
-      chamar({ oficinaId: id, plano: chave, ciclo }),
-      new Promise((_, rejeitar) => {
-        setTimeout(
-          () => rejeitar(Object.assign(new Error('Tempo esgotado ao falar com o backend.'), { code: 'deadline-exceeded' })),
-          timeoutMs,
-        );
-      }),
-    ]);
+    idToken = await usuario.getIdToken();
+  } catch (erro) {
+    return { ok: false, mensagem: erro?.message || 'Não foi possível validar a sessão.' };
+  }
+  if (!idToken) {
+    return { ok: false, mensagem: 'Sessão expirada. Entre novamente para liberar o plano.' };
+  }
 
-    const dados = resposta?.data && typeof resposta.data === 'object' ? resposta.data : {};
-    if (dados.ok === false) {
-      return { ok: false, mensagem: dados.mensagem || 'O backend recusou a ativação do plano.' };
+  const controlador = new AbortController();
+  const timer = setTimeout(() => controlador.abort(), timeoutMs);
+  try {
+    const resposta = await fetch(ROTA_ATIVAR_PLANO, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ oficinaId: id, plano: chave, ciclo }),
+      signal: controlador.signal,
+    });
+    const dados = await resposta.json();
+    if (!resposta.ok || dados?.ok !== true) {
+      if (resposta.status === 401) {
+        return { ok: false, mensagem: 'Sessão expirada. Entre novamente para liberar o plano.' };
+      }
+      if (resposta.status === 403) {
+        return {
+          ok: false,
+          mensagem: 'Sua conta não tem permissão para liberar o plano desta imobiliária.',
+        };
+      }
+      if (resposta.status === 503) {
+        return { ok: false, mensagem: MENSAGEM_FUNCAO_INDISPONIVEL };
+      }
+      return {
+        ok: false,
+        mensagem: dados?.mensagem || dados?.error || 'O backend recusou a ativação do plano.',
+      };
     }
+
     return {
       ok: true,
       plano: String(dados.plano ?? chave),
@@ -72,27 +74,11 @@ export async function liberarPlanoDoTenant({
       mensagem: dados.mensagem || `Plano ${String(dados.plano ?? chave).toUpperCase()} liberado para ${id}.`,
     };
   } catch (erro) {
-    const codigo = String(erro?.code || '');
-    if (codigo.includes('permission-denied')) {
-      return {
-        ok: false,
-        mensagem: 'Sua conta não tem a permissão de administrador da plataforma (claim admin=true).',
-      };
+    if (erro?.name === 'AbortError') {
+      return { ok: false, mensagem: 'Tempo esgotado ao falar com o backend de planos.' };
     }
-    if (codigo.includes('unauthenticated')) {
-      return { ok: false, mensagem: 'Sessão expirada. Entre novamente para liberar o plano.' };
-    }
-    if (codigo.includes('invalid-argument')) {
-      return { ok: false, mensagem: erro?.message || 'Plano inválido para ativação.' };
-    }
-    if (
-      codigo.includes('not-found') ||
-      codigo.includes('unavailable') ||
-      codigo.includes('internal') ||
-      codigo.includes('deadline')
-    ) {
-      return { ok: false, mensagem: MENSAGEM_FUNCAO_INDISPONIVEL };
-    }
-    return { ok: false, mensagem: erro?.message || 'Falha ao liberar o plano da conta.' };
+    return { ok: false, mensagem: erro?.message || MENSAGEM_FUNCAO_INDISPONIVEL };
+  } finally {
+    clearTimeout(timer);
   }
 }

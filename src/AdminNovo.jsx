@@ -57,6 +57,7 @@ import ModuloBloqueado from './components/admin/ModuloBloqueado';
 import TrilhoModulos from './components/admin/TrilhoModulos';
 import SidebarAdmin from './components/admin/SidebarAdmin';
 import TimeIAAbas from './components/admin/TimeIAAbas';
+import { LISTA_ZARA_AGENTES } from './config/zaraAgentsConfig.js';
 import TopbarAdmin from './components/admin/TopbarAdmin';
 import ModalAjudaAba from './components/admin/ModalAjudaAba';
 import ReunioesAtasIA from './components/abas/ReunioesAtasIA';
@@ -188,13 +189,11 @@ const MODULOS_PRO_PLG = new Set([
   'copiloto',
 ]);
 
-// Rotas da IA Pólen blindadas contra redirecionamentos passivos de efeitos secundários
-const ABAS_IA_POLEN = new Set(['sofia_whatsapp', 'whatsapp_hub', 'secretaria']);
-
 // D-23.40 — Time IA: as três assistentes (Pólen · Zara · Tom) vivem num único
 // bloco destacado no topo da área de conteúdo. O bloco só TROCA de aba
 // (`setAbaAtiva`); nenhuma tela é duplicada e todas as rotas continuam válidas.
 const ROTAS_TIME_IA = ['sofia_whatsapp', 'whatsapp_hub', 'secretaria', 'agentes_ia', 'brain'];
+const ROTAS_TIME_IA_ABERTAS = new Set(ROTAS_TIME_IA);
 const ROTA_TIME_IA_ATIVA = { whatsapp_hub: 'sofia_whatsapp', secretaria: 'sofia_whatsapp' };
 
 // Simulador de plano do master (topo do /admin): a escolha sobrevive ao reload.
@@ -295,7 +294,18 @@ export default function Admin() {
       return 'mapa_inteligencia';
     }
   });
+  const conteudoPrincipalRef = useRef(null);
   const painelJaMontadoRef = useRef(false);
+
+  const rolarConteudoParaTopo = useCallback(() => {
+    const alvo = conteudoPrincipalRef.current;
+    if (alvo) alvo.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, []);
+
+  useEffect(() => {
+    rolarConteudoParaTopo();
+  }, [abaAtiva, rolarConteudoParaTopo]);
 
   useEffect(() => {
     try {
@@ -395,7 +405,7 @@ export default function Admin() {
   // Se o Modo Lite for ativado e a aba atual for exclusiva do PLUS, redireciona para a Visão Geral
   // (nunca sobrescreve passivamente se o usuário já estiver na aba de IA/Pólen).
   useEffect(() => {
-    if (ABAS_IA_POLEN.has(abaAtiva)) return;
+    if (ROTAS_TIME_IA_ABERTAS.has(abaAtiva)) return;
     if (modoLite && MODULOS_EXCLUSIVOS_PLUS.includes(abaAtiva)) {
       setAbaAtiva('dashboard_imobi');
     }
@@ -459,7 +469,7 @@ export default function Admin() {
   // Guardas de acesso também cobrem links diretos e estado antigo do painel,
   // mas nunca expulsam o usuário da aba de IA/Pólen nem atuam enquanto claims/tenant estão resolvendo.
   useEffect(() => {
-    if (ABAS_IA_POLEN.has(abaAtiva)) return;
+    if (ROTAS_TIME_IA_ABERTAS.has(abaAtiva)) return;
     if (carregandoAuth || !claimVerificada || (logado && !dadosImobiliaria)) return;
 
     if (abaAtiva === 'reunioes-atas') {
@@ -597,7 +607,7 @@ export default function Admin() {
   // Se o corretor cair numa aba de gestão (estado antigo/atalho), volta ao início
   // (aguarda resolução completa de auth/claim e nunca sobrescreve a aba de IA/Pólen).
   useEffect(() => {
-    if (ABAS_IA_POLEN.has(abaAtiva)) return;
+    if (ROTAS_TIME_IA_ABERTAS.has(abaAtiva)) return;
     if (carregandoAuth || !claimVerificada || (logado && !dadosImobiliaria)) return;
     if (!ehGestorUI && MODULOS_SO_GESTAO.has(abaAtiva)) setAbaAtiva('dashboard_imobi');
   }, [ehGestorUI, abaAtiva, carregandoAuth, claimVerificada, logado, dadosImobiliaria]);
@@ -1616,7 +1626,10 @@ export default function Admin() {
         </div>
 
         {/* ─── 3. ÁREA DE CONTEÚDO PRINCIPAL (TELAS OPERACIONAIS) ─── */}
-        <main className="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 md:p-8 pb-40 md:pb-24">
+        <main
+          ref={conteudoPrincipalRef}
+          className="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 md:p-8 pb-40 md:pb-24"
+        >
           {/* Modal de Ajuda da Aba Ativa (DOR / GANHO + Instruções Reais) aberto pelo botão '?' do topo */}
           {modalAjudaAberto && (
             <ModalAjudaAba
@@ -1669,13 +1682,17 @@ export default function Admin() {
               abaAtiva={ROTA_TIME_IA_ATIVA[abaAtiva] || abaAtiva}
               temaClaro={!isEscuro}
               nomePolen={nomeSecretaria}
+              modoLite={modoLite}
+              agentes={agentesIA}
+              agentesSetoriais={LISTA_ZARA_AGENTES}
+              onSelecionarAgente={() => setAbaAtiva('agentes_ia')}
               bloqueios={{
                 sofia_whatsapp: !sofiaLiberada,
                 agentes_ia: bloqueioProAtivo,
                 brain: bloqueioPlusAtivo && !brainLiberado,
               }}
               onSelecionar={setAbaAtiva}
-              onBloqueado={() => setAbaAtiva('meuplano')}
+              onBloqueado={(aba) => setAbaAtiva(aba?.id || 'sofia_whatsapp')}
             />
           )}
 

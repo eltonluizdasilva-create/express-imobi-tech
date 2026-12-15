@@ -28,6 +28,7 @@ import { AVISO_TRIAL_ENCERRADO } from '../../lib/planos';
 import HeroAba from '../admin/HeroAba';
 import GuiaDaAba from '../ui/GuiaDaAba';
 import PainelZaraOperacional from '../admin/PainelZaraOperacional';
+import ZaraAgentWorkspace from '../admin/ZaraAgentWorkspace';
 import ControleInteligenciaIA from '../ControleInteligenciaIA';
 import MicButton from '../ui/MicButton';
 
@@ -239,13 +240,15 @@ export default function AbaAgentesZara({
         titulo="Agentes"
         destaque="Operacionais"
         chip="Zara · Direção Operacional"
-        subtitulo="Zara coordena a rotina recorrente do funil com os agentes operacionais. Tom apoia decisões como segundo cérebro; Pólen é a secretária 24h no WhatsApp."
+        subtitulo="Zara analisa a operação com cinco especialistas imobiliários. Tom apoia decisões como segundo cérebro; Pólen é a secretária 24h no WhatsApp."
         cor="#8b5cf6"
       />
       <GuiaDaAba
         titulo="Agentes Operacionais"
-        descricao="Zara coordena as rotinas do funil e os agentes de qualificação, visitas, propostas, reativação, crédito e repasses. A Pólen permanece dedicada ao atendimento 24h."
+        descricao="Escolha captação, jurídico/financiamento, VGV, pós-venda ou criativos para analisar dados da sua imobiliária. A Pólen permanece dedicada ao atendimento 24h."
       />
+
+      <ZaraAgentWorkspace imobiliariaId={imobiliariaId} />
 
       {/* ─── ESTEIRA OPERACIONAL VISUAL DA ZARA (CENTRO DE COMANDO) ──────── */}
       <PainelZaraOperacional

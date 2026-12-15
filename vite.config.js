@@ -2,8 +2,10 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { execFileSync } from 'node:child_process'
+import { Buffer } from 'node:buffer'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import process from 'node:process'
 
 /* ============================================================================
  * DEV ONLY — /api/ai local
@@ -141,13 +143,15 @@ function devApiAi() {
       }
 
       montar('/api/ai', () => import('./api/ai.js'))
+      montar('/api/ativar-plano', () => import('./api/ativar-plano.js'))
+      montar('/api/zara-orchestrate', () => import('./api/zara-orchestrate.js'))
       montar('/api/places', () => import('./api/places.js'))
       montar('/api/importar-xml', () => import('./api/importar-xml.js'))
     },
   }
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(() => {
   const carregadas = mapearEnv()
   instalarFetchViaDoH()
   if (carregadas.length) {

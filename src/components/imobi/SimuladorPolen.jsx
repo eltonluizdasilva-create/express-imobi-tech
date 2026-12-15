@@ -111,7 +111,7 @@ export default function SimuladorPolen({
     }
   });
 
-  const fimRef = useRef(null);
+  const conversaRef = useRef(null);
   const sessaoRef = useRef(0);
   const timersRef = useRef(new Set());
   const debounceTimerRef = useRef(null);
@@ -201,7 +201,8 @@ export default function SimuladorPolen({
 
   const rolarParaFim = useCallback(() => {
     try {
-      fimRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const caixa = conversaRef.current;
+      if (caixa) caixa.scrollTo({ top: caixa.scrollHeight, behavior: 'smooth' });
     } catch {
       /* ambiente sem layout (SSR/teste) */
     }
@@ -545,7 +546,7 @@ export default function SimuladorPolen({
         </div>
 
         {/* Conversa */}
-        <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#E5DDD5] p-3">
+        <div ref={conversaRef} className="flex-1 space-y-2.5 overflow-y-auto bg-[#E5DDD5] p-3">
           {historico.map((m, idx) => (
             <div
               key={idx}
@@ -632,7 +633,6 @@ export default function SimuladorPolen({
             </div>
           )}
 
-          <div ref={fimRef} />
         </div>
 
         {/* Pílulas de sugestão contextuais por turno (ocultáveis para gravações) */}

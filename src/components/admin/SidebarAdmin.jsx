@@ -332,6 +332,13 @@ export default function SidebarAdmin({
 
   // Rota efetiva de cada aba: o bloco `time_ia` é um rótulo, não uma aba real.
   const destinoAba = (aba) => aba.abaAoAbrir || aba.id;
+  const rolarParaTopo = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+  const abrirAbaRotina = (aba) => {
+    setAbaAtiva(destinoAba(aba));
+    if (aba.destaque) rolarParaTopo();
+    setGrupoCentralAtivo(null);
+    setMenuEngrenagemAberto(false);
+  };
 
   // Itens do Rodapé (Ícone de Engrenagem)
   const ITENS_ENGRENAGEM = filtrarPorPapel([
@@ -600,11 +607,7 @@ export default function SidebarAdmin({
               <SpotlightCard
                 key={aba.id}
                 dataTour={`tab-${aba.id}`}
-                onClick={() => {
-                  setAbaAtiva(destinoAba(aba));
-                  setGrupoCentralAtivo(null);
-                  setMenuEngrenagemAberto(false);
-                }}
+                onClick={() => abrirAbaRotina(aba)}
                 corGlow="rgba(16, 185, 129, 0.2)"
                 corBordaHover="hover:border-emerald-500/50"
                 className={`rounded-2xl border transition-all ${aba.destaque ? 'mt-2.5' : ''} ${
@@ -614,8 +617,8 @@ export default function SidebarAdmin({
                         ? 'border-emerald-600 bg-emerald-100 text-emerald-950 shadow-sm ring-1 ring-emerald-500/40'
                         : 'border-emerald-400 bg-emerald-500/25 text-white shadow-[0_0_20px_rgba(16,185,129,0.32)]'
                       : temaClaro
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-900 shadow-xs ring-1 ring-emerald-400/40'
-                        : 'border-emerald-500/60 bg-emerald-900 text-white shadow-[0_0_18px_rgba(16,185,129,0.22)]'
+                        ? 'border-emerald-300/80 bg-white text-slate-800 shadow-xs hover:border-emerald-500/70 hover:bg-emerald-50/40'
+                        : 'border-emerald-500/30 bg-[#060a10] text-slate-200 hover:border-emerald-500/60 hover:bg-[#0b121b]'
                     : ativo
                       ? temaClaro
                         ? 'border-emerald-500 bg-emerald-50/95 text-emerald-900 shadow-sm ring-1 ring-emerald-400/30'
@@ -661,7 +664,7 @@ export default function SidebarAdmin({
                     </span>
                   )}
 
-                  {sidebarRecuada && (ativo || aba.badge) && (
+                  {sidebarRecuada && (ativo || (aba.badge && !aba.destaque)) && (
                     <span
                       className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#10b981] ring-2 ring-white dark:ring-[#020408]"
                     />
@@ -935,8 +938,7 @@ export default function SidebarAdmin({
                     <button
                       type="button"
                       onClick={() => {
-                        setAbaAtiva(destinoAba(aba));
-                        setGrupoCentralAtivo(null);
+                        abrirAbaRotina(aba);
                         fecharSidebarMobile();
                       }}
                       aria-current={ativo ? 'page' : undefined}
@@ -1132,10 +1134,7 @@ export default function SidebarAdmin({
             <button
               key={aba.id}
               type="button"
-              onClick={() => {
-                setAbaAtiva(destinoAba(aba));
-                setGrupoCentralAtivo(null);
-              }}
+              onClick={() => abrirAbaRotina(aba)}
               className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl transition cursor-pointer relative active:scale-95 ${
                 ativo
                   ? 'text-[#10b981] font-black'

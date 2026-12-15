@@ -1,5 +1,6 @@
 import React from 'react';
 import { Bot, Flame, Brain, Lock } from 'lucide-react';
+import { LISTA_ZARA_AGENTES } from '../../config/zaraAgentsConfig.js';
 
 /**
  * TimeIAAbas — as TRÊS abas grandes do "Time IA" (Pólen · Zara · Tom).
@@ -19,6 +20,7 @@ const ABAS_TIME_IA = [
     id: 'sofia_whatsapp',
     titulo: 'IA Pólen',
     badge: 'Secretária 24h',
+    plano: 'Pólen',
     descricao:
       'Responde compradores 24h no WhatsApp, faz a triagem inicial (renda e interesse) e passa o resumo para você assumir.',
     icone: Bot,
@@ -27,9 +29,10 @@ const ABAS_TIME_IA = [
   {
     id: 'agentes_ia',
     titulo: 'IA Zara',
-    badge: 'Controle de Leads',
+    badge: '5 especialistas',
+    plano: 'PRO',
     descricao:
-      'Monitora seu funil, aponta clientes parados sem resposta e mostra quais imóveis estão há muito tempo sem visita.',
+      'Aciona especialistas de captação, jurídico, VGV, pós-venda e criativos sobre os dados da sua imobiliária.',
     icone: Flame,
     acento: 'amber',
   },
@@ -37,6 +40,7 @@ const ABAS_TIME_IA = [
     id: 'brain',
     titulo: 'IA Tom',
     badge: 'Consultor Comercial',
+    plano: 'PLUS',
     descricao:
       'Analisa o histórico e os números da sua imobiliária para responder dúvidas e sugerir ajustes nas suas campanhas e vendas.',
     icone: Brain,
@@ -75,9 +79,13 @@ export default function TimeIAAbas({
   abaAtiva = 'sofia_whatsapp',
   temaClaro = false,
   nomePolen = 'Pólen',
+  modoLite = false,
+  agentes = [],
+  agentesSetoriais = LISTA_ZARA_AGENTES,
   bloqueios = {},
   onSelecionar = () => {},
   onBloqueado = null,
+  onSelecionarAgente = () => {},
 }) {
   const tituloPolen = `IA ${String(nomePolen || 'Pólen').trim() || 'Pólen'}`;
 
@@ -92,7 +100,7 @@ export default function TimeIAAbas({
           Time IA
         </p>
         <p className={`text-[10px] font-semibold ${temaClaro ? 'text-slate-500' : 'text-slate-400'}`}>
-          Três assistentes, um só lugar
+          Três assistentes e cinco especialidades, um só lugar
         </p>
       </div>
 
@@ -179,9 +187,51 @@ export default function TimeIAAbas({
               >
                 {aba.descricao}
               </span>
+              <span
+                data-testid={`time-ia-plano-${aba.id}`}
+                className={`mt-2 block text-[9px] font-black uppercase tracking-wide ${
+                  temaClaro ? 'text-slate-500' : 'text-slate-500'
+                }`}
+              >
+                Plano: {aba.plano}
+              </span>
             </button>
           );
         })}
+      </div>
+
+      {modoLite && (
+        <p
+          data-testid="time-ia-modo-lite"
+          className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-[10px] text-emerald-200"
+        >
+          Modo Lite ativo — o seletor do Time IA continua disponível; recursos seguem sujeitos ao plano.
+        </p>
+      )}
+
+      <div className="space-y-2" aria-label="Especialidades da Zara">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+            Agentes setoriais da Zara
+          </p>
+          {Array.isArray(agentes) && agentes.length > 0 && (
+            <span className="text-[9px] text-slate-500">{agentes.length} agentes operacionais</span>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {agentesSetoriais.map((agente) => (
+            <button
+              key={agente.id}
+              type="button"
+              onClick={onSelecionarAgente}
+              aria-label={`Abrir Zara · ${agente.nome}`}
+              className="rounded-full border border-emerald-500/25 bg-[#060a10] px-3 py-1.5 text-[10px] font-bold text-emerald-200 transition hover:border-emerald-400/60 hover:bg-emerald-500/10"
+            >
+              {agente.curto}
+              <span className="ml-1.5 text-[8px] uppercase text-slate-500">{agente.plano}</span>
+            </button>
+          ))}
+        </div>
       </div>
     </section>
   );

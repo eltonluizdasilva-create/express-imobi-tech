@@ -5,6 +5,7 @@
  */
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import process from 'node:process';
 import TimeIAAbas from '../src/components/admin/TimeIAAbas.jsx';
 
 /** Ordem oficial do bloco: Pólen → Zara → Tom (D-23.40). */
@@ -25,7 +26,7 @@ ok('tem as 3 abas grandes no grid md:grid-cols-3', html.includes('md:grid-cols-3
 ok('mostra o título curto de cada IA',
   html.includes('IA Pólen') && html.includes('IA Zara') && html.includes('IA Tom'));
 ok('mostra a função na etiqueta',
-  html.includes('Secretária 24h') && html.includes('Controle de Leads') && html.includes('Consultor Comercial'));
+  html.includes('Secretária 24h') && html.includes('5 especialistas') && html.includes('Consultor Comercial'));
 ok('mostra a ação Abrir → nas abas não bloqueadas', html.includes('Abrir →'));
 ok('marca a aba ativa com aria-pressed="true"', (html.match(/aria-pressed="true"/g) || []).length === 1);
 ok('descrição sai inteira (sem truncate/line-clamp)',

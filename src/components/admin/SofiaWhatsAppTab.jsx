@@ -416,7 +416,7 @@ export default function SofiaWhatsAppTab({
                 ● {polenConfig.ativa ? 'ATENDENDO 24H' : 'PAUSADA'}
               </span>
               <span className="px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-[10.5px] font-black uppercase tracking-wider text-amber-300">
-                Arquitetura Híbrida · {polenConfig.provider?.toUpperCase() || 'DEEPSEEK'}
+                Atendimento Inteligente
               </span>
               {polenConfig.campanhaAtiva?.ativa && (
                 <span className="px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-[10.5px] font-black uppercase tracking-wider text-[#10b981]">
@@ -451,7 +451,7 @@ export default function SofiaWhatsAppTab({
                     : 'Atendimento Comercial Ativo no WhatsApp da sua Imobiliária'}
                 </p>
                 <p className="text-xs md:text-sm text-slate-200 leading-relaxed max-w-xl">
-                  Core Geral anti-alucinação somado à Camada Específica da imobiliária: campanhas Lista VIP, coleta de nome completo, dossiê assíncrono via Google Search e transbordo imediato para o corretor.
+                  Atende interessados no WhatsApp a qualquer hora, apresenta os imóveis da sua carteira, identifica o perfil e o momento de compra e passa o resumo pronto para você assumir a conversa.
                 </p>
               </div>
             </div>
@@ -1337,7 +1337,7 @@ export default function SofiaWhatsAppTab({
                 Simulador de Atendimento ao Comprador
               </h3>
               <p className="polen-subtitulo-externo text-xs text-slate-600">
-                Faça perguntas como se fosse um cliente interessado em um imóvel ou pré-lançamento. A Pólen responde com base no catálogo e no <code className="text-[#10b981] font-bold">polenConfig</code> ativo.
+                Faça perguntas como se fosse um cliente interessado em um imóvel ou pré-lançamento. A Pólen responde com base nos imóveis cadastrados e nas configurações da sua imobiliária.
               </p>
             </div>
 
