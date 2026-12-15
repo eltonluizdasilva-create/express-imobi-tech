@@ -181,7 +181,8 @@ DIRETRIZES OBRIGATÓRIAS:
   // 6. Chamar API DeepSeek via /api/ai
   let relatorioTexto = '';
   try {
-    const url = typeof window !== 'undefined' ? '/api/ai' : (typeof process !== 'undefined' && process.env?.APP_URL ? `${process.env.APP_URL}/api/ai` : null);
+    const appUrl = globalThis.process?.env?.APP_URL;
+    const url = typeof window !== 'undefined' ? '/api/ai' : (appUrl ? `${appUrl}/api/ai` : null);
     if (!url) {
       throw new Error('Ambiente local de teste sem URL base para /api/ai');
     }
@@ -328,7 +329,7 @@ function gerarDiagnosticoAnaliticoDireto(regras, leadsAtrasados, imoveisParados)
   if (leadsAtrasados.length > 0) {
     linhas.push(`Cobrar os corretores responsáveis pelos leads travados há mais tempo e rodar a roleta para quem não responder até às 09:30.`);
   } else if (imoveisParados.length > 0) {
-    linhas.push(`Reunir corretores responsáveis pelos imóveis com mais de ${diasParado} dias de pátio para notificar proprietários e alinhar ajuste de preço.`);
+    linhas.push(`Reunir corretores responsáveis pelos imóveis com mais de ${diasParado} dias na carteira para notificar proprietários e alinhar ajuste de preço.`);
   } else {
     linhas.push(`Manter ritmo de captação qualificada e incentivar propostas ativas da equipe comercial.`);
   }

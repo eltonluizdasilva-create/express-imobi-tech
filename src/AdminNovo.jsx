@@ -71,6 +71,7 @@ import FloatingButtons from './components/FloatingButtons';
 import AcaoRapidaFab from './components/admin/AcaoRapidaFab';
 import { lerPerfilAtuacaoInicial } from './lib/perfilAtuacao';
 import { obterNomeAssistente } from './data/polenPresets';
+import { contarTransbordosPolen } from './lib/polenTomContext';
 
 // Abas secundárias pesadas carregadas sob demanda (React.lazy) para inicialização rápida no celular
 const SofiaWhatsAppTab = lazy(() => import('./components/admin/SofiaWhatsAppTab'));
@@ -1937,6 +1938,7 @@ export default function Admin() {
                 imoveis: Array.isArray(listaImoveis) ? listaImoveis.length : 0,
                 corretores: Array.isArray(corretoresComMetricas) ? corretoresComMetricas.length : 0,
                 leads: Array.isArray(listaLeads) ? listaLeads.length : 0,
+                ...contarTransbordosPolen(listaLeads),
                 imoveisParados: Array.isArray(listaImoveis)
                   ? listaImoveis.filter((im) => {
                       const marco = im?.atualizadoEm || im?.criadoEm || im?.dataCadastro;

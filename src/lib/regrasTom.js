@@ -3,7 +3,7 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 export const REGRAS_TOM_PADRAO = {
   comissaoPadrao: 6,
   descontoMaximo: 5,
-  politicaPermuta: 'Aceita até 30% em veículos ou imóveis de menor valor avaliados pela imobiliária',
+  politicaPermuta: 'Permutas dependem de avaliação e aprovação do gestor; confirme os limites antes de apresentar ao cliente.',
   slaAtendimentoMinutos: 15,
   diasAlertaImovelParado: 30,
   regrasEquipe: 'Todo lead recebido deve ser contatado em até 15 minutos. Imóveis parados há mais de 30 dias devem passar por revisão de preço ou novas fotos. Propostas com permuta exigem laudo prévio.',

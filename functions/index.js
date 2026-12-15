@@ -2,16 +2,14 @@
 /**
 - Cloud Functions — Express Tech
  *
-- ativarPlano      (onCall)    → ativa/troca plano pelo backend, nunca pelo cliente
 - pagamentoWebhook (onRequest) → confirma pagamento e libera o plano Pro
  *
 - Regras de negócio:
--  - o cliente autenticado só pode trocar de plano pelo ativarPlano;
 -  - plano pago exige assinatura com status "ativa" (gravada pelo webhook de pagamento);
 -  - claim `admin: true` (definida via scripts-locais/set-admin-claim.js) pode forçar ativação.
  */
 
-const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
+const { onRequest } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { logger } = require('firebase-functions');
 const admin = require('firebase-admin');
@@ -22,9 +20,7 @@ admin.initializeApp();
 const db = admin.firestore();
 const REGIAO = process.env.FUNCTIONS_REGION || 'southamerica-east1';
 
-const ATIVAVEIS = dados.planos.filter((p) => p.autoAtivavel).map((p) => p.key);
 const ALIAS_GRATIS = new Set(['', 'gratis', 'grátis', 'gratuito', 'free', 'trial']);
-const PAPEIS_ADMIN_TENANT = ['dono', 'master'];
 
 const norm = (v) => String(v ?? '').trim().toLowerCase();
 
@@ -60,13 +56,6 @@ function modulosDoPlano(planoKey) {
   }
 
   return [...gratis];
-}
-
-async function resolverOficinaPorUid(uid) {
-  const snap = await db.doc(`usuarios/${uid}`).get();
-  if (!snap.exists) return { oficinaId: uid, papel: 'dono' };
-  const d = snap.data() || {};
-  return { oficinaId: d.oficinaId || uid, papel: d.papel || 'dono' };
 }
 
 async function resolverOficinaPorEmail(email) {
@@ -114,71 +103,6 @@ async function aplicarPlano({ oficinaId, planoKey, ciclo, origem }) {
 
   return { oficinaId, plano: planoKey, isPro: pro, modulos };
 }
-
-async function assinaturaAtiva(oficinaId, planoKey) {
-  const snap = await db.doc(`oficinas/${oficinaId}/assinaturas/atual`).get();
-  if (!snap.exists) return false;
-  const d = snap.data() || {};
-  return d.status === 'ativa' && norm(d.plano) === norm(planoKey);
-}
-
-/* ------------------------------------------------------------------ */
-/* ativarPlano — chamada pelo frontend (Meuplano.jsx)                  */
-/* ------------------------------------------------------------------ */
-
-exports.ativarPlano = onCall({ region: REGIAO }, async (request) => {
-  const uid = request.auth?.uid;
-  if (!uid) {
-    throw new HttpsError('unauthenticated', 'Faça login para alterar o plano.');
-  }
-
-  const planoKey = norm(request.data?.plano);
-  const ciclo = request.data?.ciclo === 'anual' ? 'anual' : 'mensal';
-
-  if (!ATIVAVEIS.includes(planoKey)) {
-    throw new HttpsError('invalid-argument', `Plano inválido: "${planoKey}".`);
-  }
-
-  const { oficinaId, papel } = await resolverOficinaPorUid(uid);
-  const ehAdminPlataforma = request.auth.token?.admin === true;
-
-  if (!ehAdminPlataforma && !PAPEIS_ADMIN_TENANT.includes(papel)) {
-    throw new HttpsError('permission-denied', 'Apenas o dono da conta pode alterar o plano.');
-  }
-
-  const pro = isPlanoPro(planoKey);
-
-  if (pro && !ehAdminPlataforma && !(await assinaturaAtiva(oficinaId, planoKey))) {
-    logger.info('ativarPlano: pagamento pendente', { uid, oficinaId, planoKey });
-    return {
-      ok: false,
-      codigo: 'pagamento_pendente',
-      mensagem: 'Pagamento ainda não confirmado. Conclua a assinatura para liberar o plano Pro.',
-    };
-  }
-
-  const resultado = await aplicarPlano({
-    oficinaId,
-    planoKey,
-    ciclo,
-    origem: ehAdminPlataforma ? 'admin' : 'cliente',
-  });
-
-  // Claim com o plano atual (o claim admin é preservado)
-  try {
-    const userRecord = await admin.auth().getUser(uid);
-    await admin.auth().setCustomUserClaims(uid, {
-      ...(userRecord.customClaims || {}),
-      plano: planoKey,
-      pro,
-    });
-  } catch (e) {
-    logger.warn('ativarPlano: falha ao atualizar claim', e?.message);
-  }
-
-  logger.info('ativarPlano: ok', { uid, ...resultado });
-  return { ok: true, ...resultado };
-});
 
 /* ------------------------------------------------------------------ */
 /* pagamentoWebhook — confirma pagamento (gateway, n8n, manual)        */

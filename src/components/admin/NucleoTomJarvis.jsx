@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useRef, useMemo, useCallback } from 'react';
 import {
   Brain,
   Mic,
@@ -25,7 +25,7 @@ import {
 /**
  * 8 Nós operacionais conectados ao Centro Neural do Tom
  */
-export const NOS_NEURAIS_TOM = [
+const NOS_NEURAIS_TOM = [
   {
     id: 'crm_leads',
     nome: 'CRM & Leads',
@@ -42,7 +42,7 @@ export const NOS_NEURAIS_TOM = [
     icone: Home,
     cor: '#38bdf8', // azul celeste
     angulo: -90,
-    pergunta: 'Quais imóveis da carteira estão parados há mais de 30 dias e precisam de ajuste de preço ou novas fotos?',
+    pergunta: 'Quais imóveis da carteira estão parados há mais de 40 dias e precisam de reposicionamento?',
     resumoContexto: 'Módulo Captação & Imóveis: estoque de carteira, giro de imóveis e imóveis sem visita.',
     planoMinimo: 'gratis',
   },
@@ -72,18 +72,18 @@ export const NOS_NEURAIS_TOM = [
     icone: MessageCircle,
     cor: '#06b6d4', // ciano
     angulo: 45,
-    pergunta: 'O que a secretária 24h Pólen registrou nas conversas noturnas que a equipe ainda não atendeu?',
-    resumoContexto: 'Módulo Pólen WhatsApp: secretária digital com atendimento automático e triagem de interesse.',
+    pergunta: 'Quantos leads estão em atendimento pela Pólen e quantos aguardam um corretor?',
+    resumoContexto: 'Módulo Pólen WhatsApp: contagens atuais de atendimento IA e de transbordos para a equipe.',
     planoMinimo: 'esquadrao_ia',
   },
   {
     id: 'zara_prospeccao',
-    nome: 'Zara · Prospecção',
+    nome: 'Zara · 5 agentes',
     icone: Bot,
     cor: '#a855f7', // roxo
     angulo: 90,
-    pergunta: 'Qual foi o último diagnóstico matinal da Zara sobre gargalos de SLA e imóveis travados?',
-    resumoContexto: 'Módulo Zara Operações: auditoria de rotina do funil, fiscalização de SLA e cobrança matinal.',
+    pergunta: 'Qual especialista da Zara devo acionar para captação, jurídico, VGV, pós-venda ou criativos?',
+    resumoContexto: 'Zara reúne Captação, Jurídico & Financiamento, Financeiro & VGV, Pós-Venda & Carteira e Growth & Lançamentos. As análises são iniciadas sob demanda.',
     planoMinimo: 'pro',
   },
   {
@@ -118,6 +118,7 @@ export default function NucleoTomJarvis({
   liberado = false,
   adminTotal = false,
   estadoProcessamento = false, // se Tom está enviando/processando
+  contextoOperacao = {},
   onSelecionarPergunta = () => {},
   onTextoVoz = () => {},
   noSelecionado = null,
@@ -127,9 +128,7 @@ export default function NucleoTomJarvis({
   const [ouvindoVoz, setOuvindoVoz] = useState(false);
   const [erroVoz, setErroVoz] = useState('');
   const [atividades, setAtividades] = useState([
-    { id: 1, hora: '08:00', texto: 'Centro Neural Tom inicializado em prontidão' },
-    { id: 2, hora: '08:01', texto: 'Conexão ativa com as regras comerciais da casa' },
-    { id: 3, hora: '08:02', texto: 'Monitoramento contínuo de 8 nós neurais' },
+    { id: 1, hora: '--:--:--', texto: 'Em espera. As análises só começam após uma ação da equipe.' },
   ]);
 
   const recognitionRef = useRef(null);
@@ -172,14 +171,25 @@ export default function NucleoTomJarvis({
       const x = CENTRO_SVG.x + RAIO_X * Math.cos(rad);
       const y = CENTRO_SVG.y + RAIO_Y * Math.sin(rad);
       const ativo = checarNoAtivo(no);
+      const contextoNo = no.id === 'polen_whatsapp'
+        ? {
+            pergunta: `Pólen: ${Number(contextoOperacao.polenEmAtendimento) || 0} em atendimento IA e ${Number(contextoOperacao.polenAguardandoCorretor) || 0} aguardando corretor. O que precisa de atenção?`,
+            resumoContexto: `Transbordos atuais — IA: ${Number(contextoOperacao.polenEmAtendimento) || 0}; aguardando corretor: ${Number(contextoOperacao.polenAguardandoCorretor) || 0}.`,
+          }
+        : {};
       return {
         ...no,
+        ...contextoNo,
         x,
         y,
         ativo,
       };
     });
-  }, [checarNoAtivo]);
+  }, [checarNoAtivo, contextoOperacao]);
+
+  const noFocado = noSelecionado
+    ? nosMapeados.find((no) => no.id === noSelecionado.id) || noSelecionado
+    : null;
 
   const totalAtivos = useMemo(() => {
     return nosMapeados.filter((n) => n.ativo).length;
@@ -234,7 +244,7 @@ export default function NucleoTomJarvis({
 
       recognitionRef.current = recognition;
       recognition.start();
-    } catch (err) {
+    } catch {
       setOuvindoVoz(false);
       setErroVoz('Microfone indisponível.');
       setTimeout(() => setErroVoz(''), 3000);
@@ -568,15 +578,15 @@ export default function NucleoTomJarvis({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                   <Activity size={12} className="text-[#10b981]" />
-                  {noSelecionado ? `Nó Selecionado: ${noSelecionado.nome}` : 'Clique em qualquer nó acima para formular diretrizes'}
+                  {noFocado ? `Nó Selecionado: ${noFocado.nome}` : 'Clique em qualquer nó acima para formular diretrizes'}
                 </span>
-                {noSelecionado && (
+                {noFocado && (
                   <span
                     className="px-2 py-0.5 rounded-full text-[9px] font-extrabold"
                     style={{
-                      backgroundColor: `${noSelecionado.cor}20`,
-                      color: noSelecionado.cor,
-                      border: `1px solid ${noSelecionado.cor}40`,
+                      backgroundColor: `${noFocado.cor}20`,
+                      color: noFocado.cor,
+                      border: `1px solid ${noFocado.cor}40`,
                     }}
                   >
                     Contexto Enxuto (~800 tok)
@@ -584,18 +594,18 @@ export default function NucleoTomJarvis({
                 )}
               </div>
               <p className="text-xs text-slate-300 mt-1.5 font-medium leading-relaxed">
-                {noSelecionado ? noSelecionado.pergunta : 'O Tom atua como segundo cérebro em modo Copiloto. Selecione um nó neural para preencher a pergunta recomendada no simulador abaixo.'}
+                {noFocado ? noFocado.pergunta : 'O Tom atua como segundo cérebro em modo Copiloto. Selecione um nó neural para preencher a pergunta recomendada no simulador abaixo.'}
               </p>
             </div>
 
-            {noSelecionado && (
+            {noFocado && (
               <div className="mt-2.5 pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
                 <span className="text-[10.5px] text-slate-400 truncate">
-                  {noSelecionado.resumoContexto}
+                  {noFocado.resumoContexto}
                 </span>
                 <button
                   type="button"
-                  onClick={() => onSelecionarPergunta(noSelecionado.pergunta, noSelecionado)}
+                  onClick={() => onSelecionarPergunta(noFocado.pergunta, noFocado)}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-[#10b981] text-[10px] font-bold cursor-pointer transition shrink-0"
                 >
                   <span>Inserir no Simulador</span>
@@ -605,13 +615,13 @@ export default function NucleoTomJarvis({
             )}
           </div>
 
-          {/* Feed de Atividade em Tempo Real */}
+          {/* Feed local de atividade desta sessão */}
           <div className="md:col-span-5 rounded-xl bg-slate-900/90 border border-slate-800 p-3 space-y-1.5">
             <div className="flex items-center justify-between pb-1 border-b border-slate-800">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <Radio size={12} className="text-[#10b981] animate-pulse" /> Atividade em tempo real
+                <Radio size={12} className="text-[#10b981]" /> Atividade desta sessão
               </span>
-              <span className="text-[9px] font-bold text-slate-500">Live Feed</span>
+              <span className="text-[9px] font-bold text-slate-500">sob demanda</span>
             </div>
             <div className="space-y-1 max-h-[85px] overflow-y-auto pr-1">
               {atividades.map((a) => (

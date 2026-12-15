@@ -1,0 +1,29 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "leads",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "origem", "order": "ASCENDING" },
+        { "fieldPath": "data", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "ordensServico",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "oficinaId", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "os",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "placa", "order": "ASCENDING" },
+        { "fieldPath": "data_registro", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

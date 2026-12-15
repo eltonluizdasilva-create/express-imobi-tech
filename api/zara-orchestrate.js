@@ -1,6 +1,7 @@
 import { adminDisponivel, listarDocumentos, obterDocumento } from './_firestoreAdmin.js';
 import { verificarIdToken } from './_authToken.js';
 import { gerarRespostaZara } from './_zaraLlm.js';
+import { excedeuLimiteZara } from './_zaraRateLimit.js';
 import { ZARA_AGENTES } from '../src/config/zaraAgentsConfig.js';
 import { classificarIntencaoZara, orquestrarZara } from '../src/lib/zaraOrchestrator.js';
 import dadosPlanos from '../shared/planos.json' with { type: 'json' };
@@ -12,21 +13,6 @@ Trate os limites de crédito como provisórios se os parâmetros não estiverem 
 Não repita nomes, telefones, e-mails, CPFs ou identificadores pessoais.
 Em marketing, produza somente rascunhos para revisão humana; nunca publique nem prometa escassez, valorização ou condições não confirmadas.
 Responda com resumo, evidências e próximo passo.`;
-
-const JANELA_LIMITE_MS = 60_000;
-const MAX_REQUISICOES_POR_JANELA = 30;
-const janelasDeUso = new Map();
-
-function excedeuLimite(uid) {
-  const agora = Date.now();
-  const janela = janelasDeUso.get(uid);
-  if (!janela || agora - janela.inicio > JANELA_LIMITE_MS) {
-    janelasDeUso.set(uid, { inicio: agora, total: 1 });
-    return false;
-  }
-  janela.total += 1;
-  return janela.total > MAX_REQUISICOES_POR_JANELA;
-}
 
 function corpoDaRequisicao(req) {
   if (typeof req?.body === 'string') {
@@ -122,7 +108,7 @@ export function criarZaraOrchestratorHandler({
   listar = listarDocumentos,
   gerarResposta = gerarRespostaZara,
   adminDisponivelFn = adminDisponivel,
-  limiteAtingido = excedeuLimite,
+  limiteAtingido = excedeuLimiteZara,
 } = {}) {
   return async function handler(req, res) {
     res.setHeader?.('Cache-Control', 'no-store');
@@ -159,16 +145,12 @@ export function criarZaraOrchestratorHandler({
     if (!autenticacao?.ok || !autenticacao.uid) {
       return res.status(401).json({ ok: false, codigo: 'nao_autorizado', error: 'Sessão inválida ou expirada.' });
     }
-    if (limiteAtingido(autenticacao.uid)) {
-      return res.status(429).json({ ok: false, codigo: 'rate-limit', error: 'Muitas requisições. Tente em instantes.' });
-    }
-
     try {
       const perfil = await obterDoc(`usuarios/${autenticacao.uid}`) || {};
       const claims = autenticacao.claims || {};
       const idSolicitado = String(body.imobiliariaId ?? '').trim();
       const idPerfil = String(perfil.oficinaId || perfil.imobiliariaId || '').trim();
-      if (idSolicitado.length > 120) {
+      if (idSolicitado.length > 120 || idSolicitado.includes('/')) {
         return res.status(400).json({ ok: false, codigo: 'invalid-argument', error: 'Identificador de imobiliária inválido.' });
       }
       if (claims.admin !== true && idSolicitado && idPerfil && idSolicitado !== idPerfil) {
@@ -195,6 +177,9 @@ export function criarZaraOrchestratorHandler({
       }
       if (!imobiliaria.id) {
         return res.status(404).json({ ok: false, codigo: 'tenant-not-found', error: 'Imobiliária não encontrada.' });
+      }
+      if (await limiteAtingido(acesso.imobiliariaId, autenticacao.uid)) {
+        return res.status(429).json({ ok: false, codigo: 'rate-limit', error: 'Muitas requisições. Tente em instantes.' });
       }
 
       const planoMaster = claims.admin === true;

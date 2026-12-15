@@ -4,7 +4,7 @@
  * REGRA DE OURO: o navegador NAO fala com o Google e NAO conhece chave nenhuma.
  * Este modulo so empacota o pedido e conversa com um endpoint no servidor:
  *
- *   1. `VITE_MAPS_WEBHOOK_URL` (n8n, Cloud Function, outro backend) se existir;
+ *   1. `VITE_MAPS_WEBHOOK_URL` (Cloud Function ou backend aprovado) se existir;
  *   2. caso contrario, `/api/places` (serverless do proprio projeto).
  *
  * Qualquer chave de Google Maps fica em `process.env.GOOGLE_MAPS_API_KEY` do

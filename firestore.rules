@@ -89,6 +89,48 @@ service cloud.firestore {
       );
     }
 
+    function membroImobiliaria(iid) {
+      return authed() && (
+        membroOficina(iid)
+        || (
+          temDocUsuario()
+          && get(/databases/$(database)/documents/usuarios/$(request.auth.uid))
+            .data.get('imobiliariaId', '') == iid
+        )
+        || (
+          exists(/databases/$(database)/documents/imobiliarias/$(iid))
+          && (
+            get(/databases/$(database)/documents/imobiliarias/$(iid)).data.get('donoUid', '') == request.auth.uid
+            || get(/databases/$(database)/documents/imobiliarias/$(iid)).data.get('uid', '') == request.auth.uid
+          )
+        )
+      );
+    }
+
+    function gestorImobiliaria(iid) {
+      return authed() && membroImobiliaria(iid) && (
+        isAdminPlataforma()
+        || request.auth.uid == iid
+        || (
+          temDocUsuario()
+          && (
+            oficinaDoUsuario() == iid
+            || get(/databases/$(database)/documents/usuarios/$(request.auth.uid))
+              .data.get('imobiliariaId', '') == iid
+          )
+          && papelDoUsuario() in ['dono', 'admin', 'master']
+        )
+        || papelNoTenant(iid) in ['dono', 'admin', 'gerente']
+        || (
+          exists(/databases/$(database)/documents/imobiliarias/$(iid))
+          && (
+            get(/databases/$(database)/documents/imobiliarias/$(iid)).data.get('donoUid', '') == request.auth.uid
+            || get(/databases/$(database)/documents/imobiliarias/$(iid)).data.get('uid', '') == request.auth.uid
+          )
+        )
+      );
+    }
+
     // Alias mantido para não quebrar referências antigas.
     function gestorDoTenant(oid) {
       return ehGestor(oid);
@@ -761,6 +803,46 @@ service cloud.firestore {
         && membroOficina(resource.data.tenantId)
         && request.resource.data.tenantId == resource.data.tenantId;
       allow delete: if authed() && membroOficina(resource.data.tenantId);
+    }
+    // Espelho de tenant usado pelo Tom e pela Zara. A operação continua
+    // canônica em oficinas/{iid}; somente gestores alteram configuração.
+    match /imobiliarias/{iid} {
+      allow get: if membroImobiliaria(iid);
+      allow list: if isAdminPlataforma();
+      allow create: if isAdminPlataforma();
+      allow update: if gestorImobiliaria(iid)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'uid', 'donoUid', 'oficinaId', 'imobiliariaId', 'ativo', 'status',
+          'plano', 'isPro', 'planoAssinante', 'tipoPlano', 'modulosPermitidos',
+          'modulosOperacionais', 'creditosIA', 'limiteUsuarios'
+        ]);
+      allow delete: if false;
+
+      match /config/{docId} {
+        allow read: if membroImobiliaria(iid);
+        allow create, update: if gestorImobiliaria(iid);
+        allow delete: if false;
+      }
+
+      match /auditorias_zara/{auditoriaId} {
+        allow read: if membroImobiliaria(iid);
+        allow create: if membroImobiliaria(iid)
+          && request.resource.data.get('tenantId', '') == iid
+          && request.resource.data.get('relatorio', '') is string
+          && request.resource.data.get('relatorio', '').size() <= 20000;
+        allow update: if auditoriaId == 'ultima'
+          && membroImobiliaria(iid)
+          && request.resource.data.get('tenantId', '') == iid
+          && request.resource.data.get('relatorio', '') is string
+          && request.resource.data.get('relatorio', '').size() <= 20000;
+        allow delete: if false;
+      }
+
+      // Limites escritos pelo backend com Admin SDK; o cliente não lê nem
+      // altera os contadores usados para proteger créditos de IA.
+      match /zara_usage/{uid} {
+        allow read, write: if false;
+      }
     }
     // ------------------------- company_brain --------------------------------
     // Cérebro central da Express Tech (Control Brain híbrido).

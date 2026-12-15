@@ -7,6 +7,7 @@ import {
   orquestrarZara,
 } from '../src/lib/zaraOrchestrator.js';
 import { criarZaraOrchestratorHandler } from '../api/zara-orchestrate.js';
+import { criarZaraRateLimiter } from '../api/_zaraRateLimit.js';
 
 const AGORA = '2026-12-14T12:00:00.000Z';
 const DADOS = {
@@ -200,6 +201,7 @@ test('o handler exige autenticação, isola o tenant e chama o LLM sem dados pes
   let promptEnviado = '';
   const handler = criarZaraOrchestratorHandler({
     adminDisponivelFn: () => true,
+    limiteAtingido: async () => false,
     verificarToken: async () => ({ ok: true, uid: 'uid-a', claims: {} }),
     obterDoc: async (caminho) => {
       caminhosLidos.push(caminho);
@@ -305,4 +307,36 @@ test('o trial vigente libera somente agentes PRO e o limite reduz abuso de chama
   const plusBloqueado = await chamar(makeHandler(), 'juridico_imobi');
   assert.equal(plusBloqueado.statusCode, 403);
   assert.equal((await chamar(makeHandler(() => true), 'captacao_imobi')).statusCode, 429);
+});
+
+test('o limite da Zara é atômico por tenant/usuário e expira após a janela', async () => {
+  const documentos = new Map();
+  const firestore = {
+    doc: (path) => ({ path }),
+    async runTransaction(executar) {
+      const escritas = [];
+      const tx = {
+        async get(ref) {
+          const dados = documentos.get(ref.path);
+          return { exists: Boolean(dados), data: () => dados };
+        },
+        set(ref, dados) { escritas.push({ ref, dados, merge: false }); },
+        update(ref, dados) { escritas.push({ ref, dados, merge: true }); },
+      };
+      const resultado = await executar(tx);
+      for (const { ref, dados, merge } of escritas) {
+        documentos.set(ref.path, merge ? { ...documentos.get(ref.path), ...dados } : dados);
+      }
+      return resultado;
+    },
+  };
+  let agora = 1_000_000;
+  const limite = criarZaraRateLimiter({ firestore, agora: () => agora, maximo: 2, janelaMs: 1000 });
+
+  assert.equal(await limite('imob-a', 'uid-a'), false);
+  assert.equal(await limite('imob-a', 'uid-a'), false);
+  assert.equal(await limite('imob-a', 'uid-a'), true);
+  assert.equal(await limite('imob-b', 'uid-a'), false);
+  agora += 1000;
+  assert.equal(await limite('imob-a', 'uid-a'), false);
 });

@@ -1,16 +1,19 @@
 /**
- * _firestoreAdmin.js — Firestore via REST + Service Account (sem dependência)
+ * _firestoreAdmin.js — Firestore via REST + Service Account
  * ============================================================================
- * Por que não firebase-admin: o pacote não está na raiz do projeto e o build da
- * Vercel não deve baixar dependência nova. Aqui assinamos o JWT com `node:crypto`
- * e falamos direto com a API REST do Firestore (Admin: ignora as rules).
+ * Este helper mantém operações CRUD no REST para compartilhar a mesma camada
+ * entre handlers; operações transacionais específicas podem usar firebase-admin.
+ * O JWT é assinado com `node:crypto`; a API REST usa acesso Admin (ignora rules).
  *
  * VARIÁVEL DE AMBIENTE (Vercel → Settings → Environment Variables):
  *   FIREBASE_SERVICE_ACCOUNT        = conteúdo JSON da service account
  *   ou FIREBASE_SERVICE_ACCOUNT_BASE64 = o mesmo JSON em base64
+ *   ou GOOGLE_APPLICATION_CREDENTIALS_JSON = alias JSON aceito pelo projeto
  * ============================================================================
  */
+import { Buffer } from 'node:buffer';
 import crypto from 'node:crypto';
+import process from 'node:process';
 
 const ESCOPO = 'https://www.googleapis.com/auth/datastore';
 const V1 = 'https://firestore.googleapis.com/v1';
@@ -89,7 +92,7 @@ export function adminDisponivel() {
 export function erroDeCredencial() {
   return {
     error: 'Integração sem credencial do Firebase no servidor',
-    hint: 'Cadastre FIREBASE_SERVICE_ACCOUNT (JSON) ou FIREBASE_SERVICE_ACCOUNT_BASE64 na Vercel e faça redeploy.',
+    hint: 'Cadastre FIREBASE_SERVICE_ACCOUNT, FIREBASE_SERVICE_ACCOUNT_BASE64 ou GOOGLE_APPLICATION_CREDENTIALS_JSON na Vercel e faça redeploy.',
   };
 }
 

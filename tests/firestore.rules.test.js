@@ -24,6 +24,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import process from 'node:process';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
@@ -191,6 +192,12 @@ async function prepararCenario() {
     await setDoc(doc(s, 'oficinas', OID_PRO), {
       uid: OID_PRO, nomeOficina: 'Imobiliária PRO', plano: 'profissional',
       nivelInteligencia: 'padrao', ativo: true,
+    });
+    await setDoc(doc(s, 'imobiliarias', OID_A), {
+      uid: OID_A, donoUid: UID_DONO_A, nome: 'Imobiliária A', ativo: true, status: 'ativo',
+    });
+    await setDoc(doc(s, 'imobiliarias', OID_B), {
+      uid: OID_B, donoUid: UID_DONO_B, nome: 'Imobiliária B', ativo: true, status: 'ativo',
     });
 
     // ---- usuários (estrutura REAL: Cadastro.jsx grava oficinaId + papel 'dono')
@@ -373,6 +380,70 @@ describe('1. isolamento entre tenants', () => {
 
   it('anônimo não descobre a existência de uma oficina', async () => {
     await negar(getDoc(doc(anon(), 'oficinas', OID_A)));
+  });
+});
+
+/* ==========================================================================
+ * 1b. TOM/ZARA — espelho, regras, auditorias e limites
+ * ========================================================================== */
+describe('1b. espelho imobiliarias/{iid} e dados Zara', () => {
+  it('membro lê o próprio espelho e não lê nem lista o de outro tenant', async () => {
+    await permitir(getDoc(doc(donoA(), 'imobiliarias', OID_A)));
+    await negar(getDoc(doc(donoA(), 'imobiliarias', OID_B)));
+    await negar(getDocs(collection(donoA(), 'imobiliarias')));
+  });
+
+  it('gestor salva regras Tom apenas no próprio tenant', async () => {
+    await permitir(setDoc(doc(donoA(), 'imobiliarias', OID_A, 'config', 'regras_tom'), {
+      tenantId: OID_A,
+      comissaoPadrao: 6,
+      slaAtendimentoMinutos: 15,
+    }));
+    await negar(setDoc(doc(donoA(), 'imobiliarias', OID_B, 'config', 'regras_tom'), {
+      tenantId: OID_B,
+      comissaoPadrao: 6,
+    }));
+    await negar(setDoc(doc(corretorA(), 'imobiliarias', OID_A, 'config', 'regras_tom'), {
+      comissaoPadrao: 99,
+    }));
+  });
+
+  it('membro grava relatório da Zara no próprio tenant sem falsificar tenantId', async () => {
+    const auditoria = {
+      tenantId: OID_A,
+      relatorio: 'Resumo operacional da imobiliária A.',
+      totalLeadsAtrasados: 0,
+      totalImoveisParados: 0,
+    };
+    await permitir(setDoc(doc(corretorA(), 'imobiliarias', OID_A, 'auditorias_zara', 'historicoA'), auditoria));
+    await negar(setDoc(doc(corretorA(), 'imobiliarias', OID_B, 'auditorias_zara', 'historicoB'), {
+      ...auditoria,
+      tenantId: OID_B,
+    }));
+    await negar(setDoc(doc(corretorA(), 'imobiliarias', OID_A, 'auditorias_zara', 'tenantFalso'), {
+      ...auditoria,
+      tenantId: OID_B,
+    }));
+  });
+
+  it('só permite atualizar o resumo ultima; histórico é imutável', async () => {
+    const refUltima = doc(donoA(), 'imobiliarias', OID_A, 'auditorias_zara', 'ultima');
+    await permitir(setDoc(refUltima, {
+      tenantId: OID_A, relatorio: 'Primeiro resumo',
+    }));
+    await permitir(updateDoc(refUltima, { relatorio: 'Resumo atualizado' }));
+    const refHistorico = doc(donoA(), 'imobiliarias', OID_A, 'auditorias_zara', 'historicoImutavel');
+    await permitir(setDoc(refHistorico, {
+      tenantId: OID_A, relatorio: 'Histórico',
+    }));
+    await negar(updateDoc(refHistorico, { relatorio: 'Alterado' }));
+    await negar(deleteDoc(refHistorico));
+  });
+
+  it('contadores de limite da Zara não são acessíveis pelo cliente', async () => {
+    const ref = doc(donoA(), 'imobiliarias', OID_A, 'zara_usage', UID_DONO_A);
+    await negar(getDoc(ref));
+    await negar(setDoc(ref, { total: 0 }));
   });
 });
 

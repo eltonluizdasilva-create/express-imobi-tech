@@ -17,47 +17,32 @@ import {
   criarDocumento,
   definirDocumento,
 } from './_firestoreAdmin.js';
+import { gerarRespostaZara } from './_zaraLlm.js';
+import { Buffer } from 'node:buffer';
+import process from 'node:process';
+import { timingSafeEqual } from 'node:crypto';
 
 const REGRAS_TOM_PADRAO = {
   comissaoPadrao: 6,
   descontoMaximo: 5,
-  politicaPermuta: 'Aceita até 30% em veículos ou imóveis de menor valor avaliados pela imobiliária',
+  politicaPermuta: 'Permutas dependem de avaliação e aprovação do gestor; confirme os limites antes de apresentar ao cliente.',
   slaAtendimentoMinutos: 15,
   diasAlertaImovelParado: 30,
   regrasEquipe: 'Todo lead recebido deve ser contatado em até 15 minutos. Imóveis parados há mais de 30 dias devem passar por revisão de preço ou novas fotos. Propostas com permuta exigem laudo prévio.',
 };
 
-async function chamarDeepSeekZara(prompt) {
-  const chave = process.env.DEEPSEEK_API_KEY;
-  if (!chave) {
-    throw new Error('DEEPSEEK_API_KEY não configurada no servidor.');
-  }
+function compararSegredos(recebido, esperado) {
+  const recebidoBuffer = Buffer.from(String(recebido || ''));
+  const esperadoBuffer = Buffer.from(String(esperado || ''));
+  return recebidoBuffer.length === esperadoBuffer.length
+    && timingSafeEqual(recebidoBuffer, esperadoBuffer);
+}
 
-  const res = await fetch('https://api.deepseek.com/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${chave}`,
-    },
-    body: JSON.stringify({
-      model: 'deepseek-chat',
-      messages: [{ role: 'user', content: prompt }],
-      temperature: 0.2,
-      max_tokens: 1200,
-    }),
+export function filtrarOficinasAtivas(oficinas = []) {
+  return (Array.isArray(oficinas) ? oficinas : []).filter((oficina) => {
+    const status = String(oficina?.status || '').toLowerCase();
+    return oficina?.ativo !== false && !['inativo', 'suspenso', 'cancelado'].includes(status);
   });
-
-  if (!res.ok) {
-    const txt = await res.text().catch(() => '');
-    throw new Error(`Falha na API DeepSeek (${res.status}): ${txt.slice(0, 200)}`);
-  }
-
-  const json = await res.json();
-  const text = json?.choices?.[0]?.message?.content;
-  if (!text) {
-    throw new Error('Resposta vazia da DeepSeek.');
-  }
-  return text.trim();
 }
 
 function filtrarCriticos(leads = [], imoveis = [], regras = REGRAS_TOM_PADRAO) {
@@ -102,13 +87,19 @@ function filtrarCriticos(leads = [], imoveis = [], regras = REGRAS_TOM_PADRAO) {
 }
 
 export default async function handler(req, res) {
-  // Verificação de autorização opcional com CRON_SECRET se configurado na Vercel
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret) {
-    const authHeader = req.headers['authorization'];
-    if (authHeader !== `Bearer ${cronSecret}`) {
-      return res.status(401).json({ erro: 'Não autorizado para disparo do cron.' });
-    }
+  if (String(req?.method || '').toUpperCase() !== 'GET') {
+    res.setHeader?.('Allow', 'GET');
+    return res.status(405).json({ erro: 'Use GET.' });
+  }
+
+  const cronSecret = String(process.env.CRON_SECRET || '');
+  if (!cronSecret) {
+    return res.status(503).json({ erro: 'CRON_SECRET não configurado no servidor.' });
+  }
+  const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
+  const token = String(authHeader).replace(/^Bearer\s+/i, '');
+  if (!compararSegredos(token, cronSecret)) {
+    return res.status(401).json({ erro: 'Não autorizado para disparo do cron.' });
   }
 
   if (!adminDisponivel()) {
@@ -119,7 +110,9 @@ export default async function handler(req, res) {
 
   try {
     // 1. Listar oficinas / imobiliárias ativas
-    const docsOficinas = await listarDocumentos('oficinas', { pageSize: 100 });
+    const docsOficinas = filtrarOficinasAtivas(
+      await listarDocumentos('oficinas', { pageSize: 100 }),
+    );
     const resultados = [];
 
     for (const ofi of docsOficinas) {
@@ -173,13 +166,18 @@ DIRETRIZES OBRIGATÓRIAS:
 
         let relatorio = '';
         try {
-          relatorio = await chamarDeepSeekZara(promptZara);
+          const resposta = await gerarRespostaZara({
+            sistema: 'Você é Zara, diretora operacional de uma imobiliária brasileira. Use somente os dados fornecidos e responda em português direto.',
+            prompt: promptZara,
+          });
+          relatorio = resposta.texto;
           relatorio = String(relatorio || '')
             .replace(/\(Nota:[^)]+\)/gi, '')
             .replace(/Nota:[^\n]+/gi, '')
             .replace(/\{\{[^}]+\}\}/g, '')
             .trim();
         } catch (aiErr) {
+          console.warn('Falha nos provedores de IA para a auditoria Zara; usando relatório determinístico:', aiErr.message);
           relatorio = `1. **Resumo em 2 linhas**\nAuditoria automática das 08:00 executada. Foram identificados ${leadsAtrasados.length} lead(s) com SLA vencido e ${imoveisParados.length} imóvel(is) sem giro.\n\n2. **Urgências de Atendimento**\n${leadsAtrasados.map((l) => `- ${l.nome} (${l.tempoParado}) - Corretor: ${l.corretor}`).join('\n') || 'Nenhum lead acima do SLA.'}\n\n3. **Carteira Travada**\n${imoveisParados.map((i) => `- [${i.codigo}] ${i.titulo} (${i.diasParado} dias) - Corretor: ${i.corretor}`).join('\n') || 'Nenhum imóvel sem giro.'}\n\n4. **Ação Prioritária do Gestor Hoje**\nCobrar atualização imediata dos corretores responsáveis pelos atendimentos pendentes.`;
         }
 

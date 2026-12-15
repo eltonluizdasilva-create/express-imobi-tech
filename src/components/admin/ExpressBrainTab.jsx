@@ -250,6 +250,7 @@ export default function ExpressBrainTab({
         liberado={liberado}
         adminTotal={adminTotal}
         estadoProcessamento={enviando}
+        contextoOperacao={contextoOperacao}
         onSelecionarPergunta={handleSelecionarPerguntaDoNucleo}
         onTextoVoz={(texto) => setMsg(texto)}
         noSelecionado={noSelecionado}
@@ -378,7 +379,7 @@ export default function ExpressBrainTab({
                   rows={2}
                   value={regras.politicaPermuta ?? ''}
                   onChange={(e) => setRegras((prev) => ({ ...prev, politicaPermuta: e.target.value }))}
-                  placeholder="Ex: Aceita até 30% em veículos ou imóveis de menor valor avaliados pela casa..."
+                  placeholder="Ex: Permutas dependem de avaliação e aprovação do gestor..."
                   className="w-full rounded-xl bg-slate-900 border border-slate-700 p-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#10b981]"
                 />
               </div>
