@@ -56,3 +56,6 @@ coverage/
 tests/.render_*.mjs
 tests/.contraste.html
 company-brain/.backup/
+
+.vercel
+.env*
